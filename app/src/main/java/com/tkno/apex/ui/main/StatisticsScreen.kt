@@ -28,6 +28,9 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.QueryStats
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -46,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.tkno.apex.R
+import com.tkno.apex.ui.component.ConfirmButton
 import com.tkno.apex.ui.icon.DigitalWellbeing
 import com.tkno.apex.ui.icon.LeftPanelOpen
 import com.tkno.apex.util.AppUsageItem
@@ -64,6 +68,10 @@ fun StatisticsScreen(
 ) {
     val context = LocalContext.current
 
+    var isStatisticsEnabled by remember {
+        mutableStateOf(UsageStatsHelper.isStatisticsEnabled(context))
+    }
+
     var isDetailedViewActive by remember { mutableStateOf(false) }
 
     var todayStats by remember { mutableStateOf<TodayUsageStats?>(null) }
@@ -79,16 +87,22 @@ fun StatisticsScreen(
         isDetailedViewActive = false
     }
 
-    // Load Today Stats on first compose
-    LaunchedEffect(Unit) {
-        isTodayLoading = true
-        todayStats = UsageStatsHelper.getTodayUsageStats(context)
-        isTodayLoading = false
+    // Load Today Stats when statistics is enabled
+    LaunchedEffect(isStatisticsEnabled) {
+        if (isStatisticsEnabled) {
+            isTodayLoading = true
+            todayStats = UsageStatsHelper.getTodayUsageStats(context)
+            isTodayLoading = false
+        } else {
+            todayStats = null
+            isTodayLoading = false
+            isDetailedViewActive = false
+        }
     }
 
     // Load Week Stats when detailed view is opened or weekOffset changes
-    LaunchedEffect(isDetailedViewActive, weekOffset) {
-        if (isDetailedViewActive) {
+    LaunchedEffect(isDetailedViewActive, weekOffset, isStatisticsEnabled) {
+        if (isDetailedViewActive && isStatisticsEnabled) {
             isWeekLoading = true
             selectedDayIndex = null
             weekStats = UsageStatsHelper.getWeekUsageStats(context, weekOffset)
@@ -123,6 +137,12 @@ fun StatisticsScreen(
                 StatisticsOverviewView(
                     todayStats = todayStats,
                     isLoading = isTodayLoading,
+                    isStatisticsEnabled = isStatisticsEnabled,
+                    onToggleStatistics = {
+                        val next = !isStatisticsEnabled
+                        isStatisticsEnabled = next
+                        UsageStatsHelper.setStatisticsEnabled(context, next)
+                    },
                     showMenuButton = showMenuButton,
                     onOpenDrawer = onOpenDrawer,
                     onOpenDetailedView = { isDetailedViewActive = true }
@@ -155,6 +175,8 @@ fun StatisticsScreen(
 private fun StatisticsOverviewView(
     todayStats: TodayUsageStats?,
     isLoading: Boolean,
+    isStatisticsEnabled: Boolean,
+    onToggleStatistics: () -> Unit,
     showMenuButton: Boolean,
     onOpenDrawer: () -> Unit,
     onOpenDetailedView: () -> Unit
@@ -193,31 +215,129 @@ private fun StatisticsOverviewView(
                 )
             }
 
-            // Right Action Icons: Bar Chart Icon (Opens Detailed view) + More Vert Icon
+            // Right Action Icons: DigitalWellbeing Icon (Opens Detailed view) + 3-dots More Vert Icon
             Row(
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onOpenDetailedView) {
+                IconButton(
+                    onClick = onOpenDetailedView,
+                    enabled = isStatisticsEnabled
+                ) {
                     Icon(
                         imageVector = DigitalWellbeing,
                         contentDescription = stringResource(R.string.detailed_statistics),
-                        tint = MaterialTheme.colorScheme.onBackground,
+                        tint = if (isStatisticsEnabled) {
+                            MaterialTheme.colorScheme.onBackground
+                        } else {
+                            MaterialTheme.colorScheme.onBackground.copy(alpha = 0.38f)
+                        },
                         modifier = Modifier.size(24.dp)
                     )
                 }
 
-                IconButton(onClick = {}) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = stringResource(R.string.menu),
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.size(24.dp)
-                    )
+                var showMenu by remember { mutableStateOf(false) }
+
+                Box {
+                    IconButton(onClick = { showMenu = true }) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = stringResource(R.string.menu),
+                            tint = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = showMenu,
+                        onDismissRequest = { showMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (isStatisticsEnabled) {
+                                        stringResource(R.string.disable_statistics)
+                                    } else {
+                                        stringResource(R.string.enable_statistics)
+                                    }
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isStatisticsEnabled) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = null
+                                )
+                            },
+                            onClick = {
+                                showMenu = false
+                                onToggleStatistics()
+                            }
+                        )
+                    }
                 }
             }
         }
 
-        if (isLoading && todayStats == null) {
+        if (!isStatisticsEnabled) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    val statisticsRed = Color(0xFFFF5252)
+
+                    Box(
+                        modifier = Modifier
+                            .size(72.dp)
+                            .background(statisticsRed.copy(alpha = 0.15f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.QueryStats,
+                            contentDescription = null,
+                            tint = statisticsRed,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
+
+                    Text(
+                        text = stringResource(R.string.statistics_disabled),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = stringResource(R.string.statistics_disabled_description),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    ConfirmButton(
+                        text = stringResource(R.string.enable_statistics),
+                        icon = Icons.Outlined.Check,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = statisticsRed,
+                            contentColor = Color.White
+                        ),
+                        onClick = onToggleStatistics
+                    )
+                }
+            }
+        } else if (isLoading && todayStats == null) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

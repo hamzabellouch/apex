@@ -11,6 +11,7 @@ import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -41,7 +42,7 @@ object UpdateUtil {
         return try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return emptyList()
-                val bodyString = response.body?.string() ?: return emptyList()
+                val bodyString = response.body.string()
                 jsonFormat.decodeFromString<List<Release>>(bodyString)
             }
         } catch (e: Exception) {
@@ -168,7 +169,7 @@ object UpdateUtil {
 
             val targetUrl = targetAsset?.browserDownloadUrl ?: return@withContext emptyFlow()
 
-            try {
+            flow {
                 val request = Request.Builder()
                     .url(targetUrl)
                     .header("User-Agent", "AppUpdater")
@@ -177,21 +178,17 @@ object UpdateUtil {
                 if (!response.isSuccessful) {
                     Log.e(TAG, "Download failed with HTTP ${response.code}")
                     response.close()
-                    return@withContext emptyFlow()
+                    throw java.io.IOException("Download failed with HTTP ${response.code}")
                 }
                 val responseBody = response.body
-                if (responseBody == null) {
-                    response.close()
-                    return@withContext emptyFlow()
-                }
-                return@withContext responseBody.downloadFileWithProgress(saveFile) {
-                    copyApkToUserDirectory(context, saveFile, release)
-                }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                Log.e(TAG, "Download error", e)
+                saveFile.parentFile?.mkdirs()
+                emitAll(
+                    responseBody.downloadFileWithProgress(saveFile) {
+                        copyApkToUserDirectory(context, saveFile, release)
+                    }
+                )
             }
-            emptyFlow()
+                .flowOn(Dispatchers.IO)
         }
 
     private fun copyApkToUserDirectory(context: Context, sourceFile: File, release: Release) {
@@ -221,6 +218,9 @@ object UpdateUtil {
                 val publicDownloads = android.os.Environment.getExternalStoragePublicDirectory(
                     android.os.Environment.DIRECTORY_DOWNLOADS
                 )
+                if (!publicDownloads.exists()) {
+                    publicDownloads.mkdirs()
+                }
                 if (publicDownloads.exists() && publicDownloads.canWrite()) {
                     val targetFile = File(publicDownloads, apkFileName)
                     sourceFile.copyTo(targetFile, overwrite = true)

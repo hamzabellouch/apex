@@ -858,7 +858,4 @@ public val HistoryOff: ImageVector
 
 private var _historyOff: ImageVector? = null
 
-public val history_off: ImageVector
-    get() = HistoryOff
-
 

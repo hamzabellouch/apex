@@ -1,17 +1,19 @@
 package com.tkno.apex.ui.page.settings.about
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Folder
@@ -55,6 +57,8 @@ import com.tkno.apex.ui.component.BackButton
 import com.tkno.apex.ui.component.PreferenceInfo
 import com.tkno.apex.ui.component.PreferenceSubtitle
 import com.tkno.apex.ui.component.PreferenceSwitchWithContainer
+import com.tkno.apex.ui.icon.FolderCheck2Icon
+import com.tkno.apex.ui.icon.FolderDeleteIcon
 import com.tkno.apex.ui.page.UpdateDialog
 import com.tkno.apex.util.UpdateUtil
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +79,21 @@ fun UpdatePage(
     var autoUpdate by remember { mutableStateOf(try { prefs.getBoolean("auto_update_enabled", false) } catch (e: Throwable) { false }) }
     var updateChannel by remember { mutableStateOf(try { prefs.getInt("update_channel", 1) } catch (e: Throwable) { 1 }) }
     var bellEnabled by remember { mutableStateOf(try { prefs.getBoolean("update_bell_enabled", true) } catch (e: Throwable) { true }) }
+    var customDirUri by remember { mutableStateOf(prefs.getString("app_update_directory_uri", "") ?: "") }
+
+    val folderPickerLauncher =
+        rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocumentTree()) { uri ->
+            uri?.let {
+                val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(uri, flags)
+                }
+                val uriString = uri.toString()
+                prefs.edit().putString("app_update_directory_uri", uriString).apply()
+                customDirUri = uriString
+                android.widget.Toast.makeText(context, "Update directory set", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
 
     var release by remember { mutableStateOf(UpdateUtil.Release()) }
     var showUpdateDialog by remember { mutableStateOf(false) }
@@ -89,6 +108,7 @@ fun UpdatePage(
                     val foundRelease = withContext(Dispatchers.IO) {
                         UpdateUtil.checkForUpdate(context, includePrerelease = includePrerelease)
                     }
+                    prefs.edit().putLong("app_last_update_check_time", System.currentTimeMillis()).apply()
                     if (foundRelease != null) {
                         release = foundRelease
                         showUpdateDialog = true
@@ -97,7 +117,7 @@ fun UpdatePage(
                     }
                 }.onFailure {
                     it.printStackTrace()
-                    android.widget.Toast.makeText(context, context.getString(R.string.app_update_failed), android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(context, context.getString(R.string.check_update_failed), android.widget.Toast.LENGTH_SHORT).show()
                 }
                 isLoading = false
             }
@@ -120,10 +140,14 @@ fun UpdatePage(
                     titleContentColor = MaterialTheme.colorScheme.onBackground
                 ),
                 actions = {
-                    IconButton(onClick = {
-                        bellEnabled = !bellEnabled
-                        prefs.edit().putBoolean("update_bell_enabled", bellEnabled).apply()
-                    }) {
+                    IconButton(
+                        onClick = {
+                            bellEnabled = !bellEnabled
+                            prefs.edit().putBoolean("update_bell_enabled", bellEnabled).apply()
+                        },
+                        enabled = !autoUpdate,
+                        modifier = Modifier.alpha(if (autoUpdate) 0.38f else 1f),
+                    ) {
                         Icon(
                             imageVector = if (bellEnabled) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsOff,
                             contentDescription = "Toggle Update Notifications",
@@ -143,21 +167,33 @@ fun UpdatePage(
                             DropdownMenuItem(
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Outlined.Folder,
+                                        imageVector = if (customDirUri.isNotBlank()) FolderCheck2Icon else Icons.Outlined.Folder,
                                         contentDescription = null,
                                     )
                                 },
-                                text = { Text(stringResource(id = R.string.update_directory)) },
+                                text = { Text(stringResource(id = R.string.set_directory)) },
                                 onClick = {
                                     menuExpanded = false
-                                    runCatching {
-                                        val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-                                        }
-                                        context.startActivity(intent)
-                                    }.onFailure {
-                                        android.widget.Toast.makeText(context, "Folder picker not available", android.widget.Toast.LENGTH_SHORT).show()
-                                    }
+                                    folderPickerLauncher.launch(null)
+                                },
+                            )
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = FolderDeleteIcon,
+                                        contentDescription = null,
+                                    )
+                                },
+                                text = { Text(stringResource(id = R.string.reset_directory)) },
+                                onClick = {
+                                    menuExpanded = false
+                                    prefs.edit().remove("app_update_directory_uri").apply()
+                                    customDirUri = ""
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Update directory reset to default",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
                                 },
                             )
                         }
@@ -189,7 +225,7 @@ fun UpdatePage(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        // Stable (Currently unavailable)
+                        // Stable (Official release) - Faded and disabled
                         Row(
                             modifier = Modifier.weight(1f).alpha(0.38f).padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -203,14 +239,14 @@ fun UpdatePage(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = stringResource(id = R.string.currently_unavailable),
+                                    text = stringResource(id = R.string.official_release),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
 
-                        // Preview (early access)
+                        // Beta (Get new features) - Selectable and active
                         Row(
                             modifier = Modifier
                                 .weight(1f)
@@ -231,12 +267,12 @@ fun UpdatePage(
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
                                 Text(
-                                    text = stringResource(id = R.string.preview),
+                                    text = stringResource(id = R.string.beta),
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = stringResource(id = R.string.early_access),
+                                    text = stringResource(id = R.string.get_new_features),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -263,6 +299,7 @@ fun UpdatePage(
                                         val foundRelease = withContext(Dispatchers.IO) {
                                             UpdateUtil.checkForUpdate(context, includePrerelease = includePrerelease)
                                         }
+                                        prefs.edit().putLong("app_last_update_check_time", System.currentTimeMillis()).apply()
                                         if (foundRelease != null) {
                                             release = foundRelease
                                             showUpdateDialog = true
@@ -271,7 +308,7 @@ fun UpdatePage(
                                         }
                                     }.onFailure {
                                         it.printStackTrace()
-                                        android.widget.Toast.makeText(context, context.getString(R.string.app_update_failed), android.widget.Toast.LENGTH_SHORT).show()
+                                        android.widget.Toast.makeText(context, context.getString(R.string.check_update_failed), android.widget.Toast.LENGTH_SHORT).show()
                                     }
                                     isLoading = false
                                 }

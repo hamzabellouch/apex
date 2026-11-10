@@ -17,21 +17,20 @@ import android.net.Uri
 import android.os.Build
 import android.os.LocaleList
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.core.os.ConfigurationCompat
 import androidx.core.os.LocaleListCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -63,6 +62,7 @@ import androidx.compose.material.icons.rounded.SettingsApplications
 import androidx.compose.material.icons.rounded.ViewComfy
 import androidx.compose.material3.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -79,7 +79,6 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -595,14 +594,10 @@ fun ForceStopModeDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(
-                    text = stringResource(id = R.string.cancel),
-                    color = Color(0xFF48AFFF),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+            DismissButton(
+                text = stringResource(id = R.string.cancel),
+                onClick = onDismiss
+            )
         },
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(28.dp)
@@ -659,14 +654,10 @@ fun CleaningModeDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(
-                    text = stringResource(id = R.string.cancel),
-                    color = Color(0xFF48AFFF),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+            DismissButton(
+                text = stringResource(id = R.string.cancel),
+                onClick = onDismiss
+            )
         },
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = RoundedCornerShape(28.dp)
@@ -1243,62 +1234,31 @@ fun LanguagesPage(onNavigateBack: () -> Unit) {
         )
     }
 
-    val deviceLocale = remember {
-        ConfigurationCompat.getLocales(android.content.res.Resources.getSystem().configuration).get(0)
-            ?: Locale.getDefault()
-    }
-
-    val isSystemLangSupported = remember(deviceLocale, installedCustomLanguages) {
-        val devTag = deviceLocale.toLanguageTag().lowercase()
-        val devLang = deviceLocale.language.lowercase()
-        defaultLanguagesList.any { (_, tag, _) ->
-            val t = tag.lowercase()
-            t == devTag || t == devLang || devTag.startsWith(t) || devLang == t.split("-")[0]
-        } || installedCustomLanguages.any {
-            val t = it.code.lowercase()
-            t == devTag || t == devLang || devTag.startsWith(t) || devLang == t.split("-")[0]
-        }
-    }
+    val effectiveTag = LanguageManager.resolveEffectiveLanguageTag(context, "system")
+    val effectiveName = LanguageManager.getDisplayName(context, effectiveTag)
 
     fun setAppLanguage(langTag: String, locale: Locale?) {
         selectedLangTag = langTag
-        prefs.edit().putString("app_language", langTag).apply()
+        prefs.edit().putString("app_language", langTag).commit()
 
-        val isBuiltIn = LanguageManager.isBuiltInLanguage(langTag)
-        if (isBuiltIn) {
-            val localeListCompat = if (langTag == "system" || locale == null) {
-                LocaleListCompat.getEmptyLocaleList()
-            } else {
-                LocaleListCompat.forLanguageTags(langTag)
-            }
-            AppCompatDelegate.setApplicationLocales(localeListCompat)
+        val localeListCompat = if (langTag == "system" || locale == null) {
+            LocaleListCompat.getEmptyLocaleList()
+        } else {
+            LocaleListCompat.forLanguageTags(langTag)
+        }
+        AppCompatDelegate.setApplicationLocales(localeListCompat)
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val localeManager = context.getSystemService(android.content.Context.LOCALE_SERVICE) as? LocaleManager
-                if (localeManager != null) {
-                    val localeList = if (langTag == "system" || locale == null) {
-                        LocaleList.getEmptyLocaleList()
-                    } else {
-                        LocaleList(locale)
-                    }
-                    localeManager.applicationLocales = localeList
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val localeManager = context.getSystemService(android.content.Context.LOCALE_SERVICE) as? LocaleManager
+            if (localeManager != null) {
+                val localeList = if (langTag == "system" || locale == null) {
+                    LocaleList.getEmptyLocaleList()
+                } else {
+                    LocaleList(locale)
                 }
-            }
-        } else {
-            AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList())
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val localeManager = context.getSystemService(android.content.Context.LOCALE_SERVICE) as? LocaleManager
-                localeManager?.applicationLocales = LocaleList.getEmptyLocaleList()
+                localeManager.applicationLocales = localeList
             }
         }
-
-        val targetLocale = if (langTag == "system" || locale == null) {
-            ConfigurationCompat.getLocales(android.content.res.Resources.getSystem().configuration).get(0)
-                ?: Locale.getDefault()
-        } else {
-            locale
-        }
-        Locale.setDefault(targetLocale)
     }
 
     if (showDownloadSheet) {
@@ -1357,13 +1317,13 @@ fun LanguagesPage(onNavigateBack: () -> Unit) {
                     bottom = padding.calculateBottomPadding() + 16.dp
                 )
             ) {
-                item {
+                item(key = "translate_hint") {
                     PreferencesHintCard(
                         title = stringResource(id = R.string.translate),
                         description = stringResource(id = R.string.translate_desc),
                         icon = Icons.Outlined.Translate,
                     ) {
-                        uriHandler.openUri("https://github.com/hamzabellouch/language")
+                        uriHandler.openUri("https://github.com/hamzabellouch/language/tree/main/Apex")
                     }
                 }
 
@@ -1375,8 +1335,8 @@ fun LanguagesPage(onNavigateBack: () -> Unit) {
                 item(key = "follow_system") {
                     PreferenceSingleChoiceItem(
                         text = stringResource(id = R.string.follow_system),
+                        description = effectiveName,
                         selected = selectedLangTag == "system",
-                        selectedColor = if (!isSystemLangSupported) androidx.compose.ui.graphics.Color(0xFFE53935) else null,
                         onClick = { setAppLanguage("system", null) },
                     )
                 }
@@ -1442,6 +1402,9 @@ fun LanguagesPage(onNavigateBack: () -> Unit) {
                                 IconButton(
                                     onClick = {
                                         LanguageManager.deleteCustomLanguage(context, customLang.code)
+                                        if (selectedLangTag == customLang.code) {
+                                            setAppLanguage("system", null)
+                                        }
                                         refreshCustomTrigger++
                                         Toast.makeText(context, context.getString(R.string.language_deleted), Toast.LENGTH_SHORT).show()
                                     }
@@ -1463,7 +1426,7 @@ fun LanguagesPage(onNavigateBack: () -> Unit) {
                     }
                 }
 
-                item {
+                item(key = "bottom_spacer") {
                     Spacer(modifier = Modifier.height(32.dp))
                 }
             }
@@ -1495,6 +1458,20 @@ fun SponsorsPage(onNavigateBack: () -> Unit) {
     )
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var isStarred by remember { mutableStateOf(false) }
+    var isTransforming by remember { mutableStateOf(false) }
+
+    val containerColor by animateColorAsState(
+        targetValue = if (isStarred) Color(0xFFFFC107) else MaterialTheme.colorScheme.primary,
+        animationSpec = tween(durationMillis = 400),
+        label = "capsuleContainerColor",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (isStarred) Color(0xFF212121) else MaterialTheme.colorScheme.onPrimary,
+        animationSpec = tween(durationMillis = 400),
+        label = "capsuleContentColor",
+    )
 
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -1574,48 +1551,61 @@ fun SponsorsPage(onNavigateBack: () -> Unit) {
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.End,
                             ) {
-                                // 1. كبسولة Sponsor
                                 Button(
                                     onClick = {
-                                        Toast.makeText(
-                                            context,
-                                            context.getString(R.string.sponsor_unavailable),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    },
-                                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                                ) {
-                                    Icon(
-                                        modifier = Modifier
-                                            .padding(end = 8.dp)
-                                            .size(ButtonDefaults.IconSize),
-                                        imageVector = Icons.Outlined.VolunteerActivism,
-                                        contentDescription = null,
-                                    )
-                                    Text(text = stringResource(id = R.string.sponsor))
-                                }
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                // 2. كبسولة Star
-                                Button(
-                                    onClick = {
-                                        uriHandler.openUri("https://github.com/hamzabellouch/apex")
+                                        if (isStarred) {
+                                            uriHandler.openUri("https://github.com/hamzabellouch/apex")
+                                        } else if (!isTransforming) {
+                                            isTransforming = true
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.sponsor_unavailable),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                            coroutineScope.launch {
+                                                delay(2000L)
+                                                isStarred = true
+                                                isTransforming = false
+                                            }
+                                        }
                                     },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFFFFC107),
-                                        contentColor = Color(0xFF212121),
+                                        containerColor = containerColor,
+                                        contentColor = contentColor,
                                     ),
                                     contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                                 ) {
-                                    Icon(
-                                        modifier = Modifier
-                                            .padding(end = 8.dp)
-                                            .size(ButtonDefaults.IconSize),
-                                        imageVector = Icons.Outlined.StarBorder,
-                                        contentDescription = null,
-                                    )
-                                    Text(text = stringResource(id = R.string.star))
+                                    AnimatedContent(
+                                        targetState = isStarred,
+                                        transitionSpec = {
+                                            (fadeIn(animationSpec = tween(300)) +
+                                                    slideInVertically(animationSpec = tween(300)) { height ->
+                                                        height
+                                                    })
+                                                .togetherWith(
+                                                    fadeOut(animationSpec = tween(300)) +
+                                                        slideOutVertically(animationSpec = tween(300)) { height ->
+                                                            -height
+                                                        }
+                                                )
+                                        },
+                                        label = "sponsorStarTransition",
+                                    ) { starred ->
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                modifier = Modifier
+                                                    .padding(end = 8.dp)
+                                                    .size(ButtonDefaults.IconSize),
+                                                imageVector = if (starred) Icons.Outlined.StarBorder else Icons.Outlined.VolunteerActivism,
+                                                contentDescription = null,
+                                            )
+                                            Text(
+                                                text = stringResource(
+                                                    id = if (starred) R.string.star else R.string.sponsor
+                                                )
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2017,8 +2007,7 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
             },
             confirmButton = {},
             dismissButton = {
-                OutlinedButtonWithIcon(
-                    icon = Icons.Outlined.Cancel,
+                DismissButton(
                     text = stringResource(id = R.string.cancel),
                     onClick = { showReportDialog = false },
                 )
@@ -2030,7 +2019,7 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
         AlertDialog(
             onDismissRequest = { showContactDialog = false },
             confirmButton = {
-                FilledButtonWithIcon(
+                ConfirmButton(
                     icon = Icons.AutoMirrored.Outlined.ArrowForward,
                     text = stringResource(id = R.string.proceed),
                     onClick = {
@@ -2055,8 +2044,7 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                 )
             },
             dismissButton = {
-                OutlinedButtonWithIcon(
-                    icon = Icons.Outlined.Cancel,
+                DismissButton(
                     text = stringResource(id = R.string.cancel),
                     onClick = { showContactDialog = false },
                 )
@@ -2104,9 +2092,9 @@ fun AboutPage(
     AppUpdater(isAutoUpdateEnabled = isAutoUpdateEnabled)
 
     val versionName = try {
-        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.1.1-beta"
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.1.2-beta"
     } catch (e: Exception) {
-        "0.1.1-beta"
+        "0.1.2-beta"
     }
     val info = "App version: $versionName\nPackage name: ${context.packageName}\nDevice: Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})"
     val uriHandler = LocalUriHandler.current

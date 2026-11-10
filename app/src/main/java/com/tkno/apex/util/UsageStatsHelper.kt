@@ -118,6 +118,18 @@ data class WeekUsageStats(
 
 object UsageStatsHelper {
 
+    const val PREF_STATISTICS_ENABLED = "statistics_collection_enabled"
+
+    fun isStatisticsEnabled(context: Context): Boolean {
+        val prefs = context.getSharedPreferences("apex_prefs", Context.MODE_PRIVATE)
+        return prefs.getBoolean(PREF_STATISTICS_ENABLED, false)
+    }
+
+    fun setStatisticsEnabled(context: Context, enabled: Boolean) {
+        val prefs = context.getSharedPreferences("apex_prefs", Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(PREF_STATISTICS_ENABLED, enabled).apply()
+    }
+
     private val dayLetters = listOf("S", "M", "T", "W", "T", "F", "S")
 
     /**
@@ -286,6 +298,14 @@ object UsageStatsHelper {
      * Loads Today's Screen Time, Category progress segments, and Most Used Apps
      */
     suspend fun getTodayUsageStats(context: Context): TodayUsageStats = withContext(Dispatchers.IO) {
+        if (!isStatisticsEnabled(context)) {
+            return@withContext TodayUsageStats(
+                totalTimeMillis = 0L,
+                formattedTotalTime = "0 m",
+                categorySegments = emptyList(),
+                mostUsedApps = emptyList()
+            )
+        }
         val packageManager = context.packageManager
         val usageStatsManager = try {
             context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
@@ -418,7 +438,7 @@ object UsageStatsHelper {
         val weekNumber = startCal.get(Calendar.WEEK_OF_YEAR)
         val formattedDateRange = formatDateRangeHeader(startCal, endCal)
 
-        if (usageStatsManager == null) {
+        if (!isStatisticsEnabled(context) || usageStatsManager == null) {
             return@withContext createEmptyWeekStats(weekOffset, weekStartMillis, weekEndMillis, weekNumber, formattedDateRange)
         }
 

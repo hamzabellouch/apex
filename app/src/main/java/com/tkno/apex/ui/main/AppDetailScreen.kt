@@ -1,5 +1,8 @@
 package com.tkno.apex.ui.main
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -15,7 +18,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Android
 import com.tkno.apex.ui.icon.ArrowOutward
 import com.tkno.apex.ui.icon.DeleteForever
@@ -44,6 +46,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private data class PackageExtraDetails(
+    val versionName: String,
+    val versionCode: Long,
+    val lastUpdateTime: Long,
+    val permissionCount: Int,
+    val isEnabled: Boolean,
+    val installerPackageName: String?
+)
+
 @Composable
 fun AppDetailScreen(
     app: AppCacheInfo,
@@ -58,16 +69,33 @@ fun AppDetailScreen(
     BackHandler(onBack = onBackClick)
 
     // Fetch package details
-    val (versionName, lastUpdateTime, permissionCount) = remember(app.packageName) {
+    val packageDetails = remember(app.packageName) {
         try {
             val pm = context.packageManager
             val pInfo = pm.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
             val ver = pInfo.versionName ?: "1.0"
+            val code = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                pInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pInfo.versionCode.toLong()
+            }
             val lastUp = pInfo.lastUpdateTime
             val permCount = pInfo.requestedPermissions?.size ?: 0
-            Triple(ver, lastUp, permCount)
+            val enabled = pInfo.applicationInfo?.enabled ?: app.isEnabled
+            val installer = try {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    pm.getInstallSourceInfo(app.packageName).installingPackageName
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getInstallerPackageName(app.packageName)
+                }
+            } catch (e: Exception) {
+                null
+            }
+            PackageExtraDetails(ver, code, lastUp, permCount, enabled, installer)
         } catch (e: Exception) {
-            Triple("1.0", 0L, 0)
+            PackageExtraDetails("1.0", 0L, 0L, 0, app.isEnabled, null)
         }
     }
 
@@ -77,9 +105,54 @@ fun AppDetailScreen(
         if (app.installTime > 0) dateFormat.format(Date(app.installTime)) else "N/A"
     }
 
-    val formattedUpdateDate = remember(lastUpdateTime, app.installTime) {
-        val timeToFormat = if (lastUpdateTime > 0) lastUpdateTime else app.installTime
+    val formattedUpdateDate = remember(packageDetails.lastUpdateTime, app.installTime) {
+        val timeToFormat = if (packageDetails.lastUpdateTime > 0) packageDetails.lastUpdateTime else app.installTime
         if (timeToFormat > 0) dateFormat.format(Date(timeToFormat)) else formattedInstallDate
+    }
+
+    val installerLabel = remember(packageDetails.installerPackageName, app.isSystemApp) {
+        val installer = packageDetails.installerPackageName
+        if (installer.isNullOrEmpty()) {
+            if (app.isSystemApp) {
+                context.getString(R.string.app_detail_source_preinstalled)
+            } else {
+                context.getString(R.string.app_detail_source_sideload)
+            }
+        } else {
+            try {
+                val installerAppInfo = context.packageManager.getApplicationInfo(installer, 0)
+                context.packageManager.getApplicationLabel(installerAppInfo).toString()
+            } catch (e: Exception) {
+                when (installer) {
+                    "com.android.vending" -> "Google Play Store"
+                    "com.sec.android.app.samsungapps" -> "Galaxy Store"
+                    "com.amazon.venezia" -> "Amazon Appstore"
+                    "org.fdroid.fdroid", "org.fdroid.fdroid.privileged" -> "F-Droid"
+                    "com.google.android.packageinstaller", "com.android.packageinstaller" -> {
+                        context.getString(R.string.app_detail_source_sideload)
+                    }
+                    else -> installer
+                }
+            }
+        }
+    }
+
+    val appStatusLabel = when {
+        !packageDetails.isEnabled -> stringResource(R.string.app_detail_status_disabled)
+        app.isStopped -> stringResource(R.string.app_detail_status_stopped)
+        else -> stringResource(R.string.app_detail_status_enabled)
+    }
+
+    val appTypeLabel = if (app.isSystemApp) {
+        stringResource(R.string.app_detail_type_system)
+    } else {
+        stringResource(R.string.app_detail_type_user)
+    }
+
+    val versionDisplay = if (packageDetails.versionCode > 0) {
+        "${packageDetails.versionName} (${packageDetails.versionCode})"
+    } else {
+        packageDetails.versionName
     }
 
     Box(
@@ -147,16 +220,8 @@ fun AppDetailScreen(
                 text = app.name,
                 color = textPrimary,
                 fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            // Version String (White in Dark mode, Black in Light mode)
-            Text(
-                text = stringResource(R.string.app_detail_version, versionName),
-                color = textPrimary,
-                fontSize = 13.sp
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -165,6 +230,32 @@ fun AppDetailScreen(
             Column(
                 modifier = Modifier.fillMaxWidth()
             ) {
+                AppDetailMetadataRow(
+                    label = stringResource(R.string.app_detail_package_name),
+                    value = app.packageName,
+                    textColor = textPrimary,
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clip = ClipData.newPlainText("Package Name", app.packageName)
+                        clipboard?.setPrimaryClip(clip)
+                        Toast.makeText(context, context.getString(R.string.info_copied), Toast.LENGTH_SHORT).show()
+                    }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                AppDetailMetadataRow(
+                    label = stringResource(R.string.app_detail_version_label),
+                    value = versionDisplay,
+                    textColor = textPrimary,
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clip = ClipData.newPlainText("App Version", versionDisplay)
+                        clipboard?.setPrimaryClip(clip)
+                        Toast.makeText(context, context.getString(R.string.info_copied), Toast.LENGTH_SHORT).show()
+                    }
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
                 AppDetailMetadataRow(
                     label = stringResource(R.string.app_detail_apk_size),
                     value = app.appSizeString,
@@ -188,7 +279,21 @@ fun AppDetailScreen(
 
                 AppDetailMetadataRow(
                     label = stringResource(R.string.app_detail_requested_permissions),
-                    value = permissionCount.toString(),
+                    value = packageDetails.permissionCount.toString(),
+                    textColor = textPrimary
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                AppDetailMetadataRow(
+                    label = stringResource(R.string.app_detail_type_and_status),
+                    value = "$appTypeLabel ($appStatusLabel)",
+                    textColor = textPrimary
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                AppDetailMetadataRow(
+                    label = stringResource(R.string.app_detail_install_source),
+                    value = installerLabel,
                     textColor = textPrimary
                 )
             }
@@ -355,11 +460,21 @@ fun AppDetailScreen(
 private fun AppDetailMetadataRow(
     label: String,
     value: String,
-    textColor: Color
+    textColor: Color,
+    onClick: (() -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onClick)
+                } else {
+                    Modifier
+                }
+            )
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -372,7 +487,13 @@ private fun AppDetailMetadataRow(
         Text(
             text = value,
             color = textColor,
-            fontSize = 14.sp
+            fontSize = 14.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .padding(start = 16.dp)
+                .weight(1f, fill = false),
+            textAlign = TextAlign.End
         )
     }
 }

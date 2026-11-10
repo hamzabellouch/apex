@@ -1,30 +1,24 @@
 package com.tkno.apex
 
-import android.app.LocaleManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.os.LocaleList
 import android.provider.Settings
 import android.text.TextUtils
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.appcompat.app.AppCompatDelegate
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.core.os.LocaleListCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tkno.apex.ui.common.LocalDarkTheme
@@ -40,9 +34,6 @@ import com.tkno.apex.util.LanguageManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.core.text.TextUtilsCompat
-import androidx.core.os.ConfigurationCompat
-import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -70,23 +61,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun attachBaseContext(newBase: Context) {
-        val prefs = newBase.getSharedPreferences("apex_prefs", Context.MODE_PRIVATE)
-        val langTag = prefs.getString("app_language", "system") ?: "system"
-        if (langTag != "system") {
-            val localizedContext = LanguageManager.wrapContext(newBase, langTag)
-            super.attachBaseContext(localizedContext)
-            return
-        }
-        super.attachBaseContext(newBase)
-    }
+
 
     private var isUsageAccessGranted by mutableStateOf(false)
     private var isAccessibilityEnabled by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         PreferenceUtil.init(this)
-        applySavedLocale()
         applyInitialWindowBackground()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -116,33 +97,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val localeContext = remember(appLanguagePref, context) {
-                LanguageManager.wrapContext(context, appLanguagePref)
+            val effectiveTag = LanguageManager.resolveEffectiveLanguageTag(context, appLanguagePref)
+            val localeContext = remember(effectiveTag, context) {
+                LanguageManager.wrapContext(context, effectiveTag)
             }
-            val currentLocale = remember(appLanguagePref) {
-                if (appLanguagePref == "system") {
-                    ConfigurationCompat.getLocales(android.content.res.Resources.getSystem().configuration).get(0)
-                        ?: Locale.getDefault()
-                } else {
-                    val custom = LanguageManager.loadCustomLanguage(context, appLanguagePref)
-                    if (custom != null) {
-                        val cleanTag = when {
-                            custom.code.startsWith("b+") -> custom.code.removePrefix("b+").replace('+', '-')
-                            else -> custom.code
-                        }
-                        Locale.forLanguageTag(cleanTag)
-                    } else {
-                        Locale.forLanguageTag(appLanguagePref)
-                    }
-                }
-            }
-            val isRtl = remember(currentLocale, appLanguagePref) {
-                val custom = LanguageManager.loadCustomLanguage(context, appLanguagePref)
-                if (custom != null) {
-                    custom.direction.equals("rtl", ignoreCase = true)
-                } else {
-                    TextUtilsCompat.getLayoutDirectionFromLocale(currentLocale) == android.view.View.LAYOUT_DIRECTION_RTL
-                }
+            val isRtl = remember(effectiveTag, context) {
+                LanguageManager.isRtl(context, effectiveTag)
             }
             val layoutDirection = if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
@@ -245,55 +205,6 @@ class MainActivity : ComponentActivity() {
         }
         val bgDrawable = android.graphics.drawable.ColorDrawable(bgColor)
         window.setBackgroundDrawable(bgDrawable)
-    }
-
-    private fun applySavedLocale() {
-        val prefs = getSharedPreferences("apex_prefs", Context.MODE_PRIVATE)
-        val langTag = prefs.getString("app_language", "system") ?: "system"
-
-        val isBuiltIn = LanguageManager.isBuiltInLanguage(langTag)
-        if (isBuiltIn) {
-            val localeListCompat = if (langTag == "system") {
-                LocaleListCompat.getEmptyLocaleList()
-            } else {
-                LocaleListCompat.forLanguageTags(langTag)
-            }
-            AppCompatDelegate.setApplicationLocales(localeListCompat)
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val localeManager = getSystemService(Context.LOCALE_SERVICE) as? LocaleManager
-                if (localeManager != null) {
-                    val localeList = if (langTag == "system") {
-                        LocaleList.getEmptyLocaleList()
-                    } else {
-                        LocaleList(Locale.forLanguageTag(langTag))
-                    }
-                    localeManager.applicationLocales = localeList
-                }
-            }
-        } else {
-            AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList())
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val localeManager = getSystemService(Context.LOCALE_SERVICE) as? LocaleManager
-                localeManager?.applicationLocales = LocaleList.getEmptyLocaleList()
-            }
-        }
-
-        val custom = if (langTag != "system") LanguageManager.loadCustomLanguage(this, langTag) else null
-        val targetLocale = if (langTag == "system") {
-            ConfigurationCompat.getLocales(android.content.res.Resources.getSystem().configuration).get(0)
-                ?: Locale.getDefault()
-        } else if (custom != null) {
-            val cleanTag = when {
-                custom.code.startsWith("b+") -> custom.code.removePrefix("b+").replace('+', '-')
-                else -> custom.code
-            }
-            Locale.forLanguageTag(cleanTag)
-        } else {
-            Locale.forLanguageTag(langTag)
-        }
-
-        Locale.setDefault(targetLocale)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -30,13 +30,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.tkno.apex.R
 import com.tkno.apex.model.AppCacheInfo
+import com.tkno.apex.ui.component.LazyColumnScrollbar
 import com.tkno.apex.ui.component.rememberThumbContent
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -142,13 +145,13 @@ fun AppsScreen(
                 modifier = modifier
                     .fillMaxSize()
                     .background(darkBg)
-                    .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)
+                    .padding(top = 8.dp)
             ) {
                 // Top Bar Header with Menu Icon & Title on Left, 3-dots Menu Icon on Far Right
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 18.dp),
+                        .padding(start = 16.dp, end = 16.dp, bottom = 18.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -197,7 +200,9 @@ fun AppsScreen(
                 ) {
                     if (filteredApps.isEmpty()) {
                         Box(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -207,12 +212,12 @@ fun AppsScreen(
                             )
                         }
                     } else {
-                        // Apps List
+                        // Apps List (With 16.dp horizontal margins on list content)
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = 110.dp)
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 110.dp)
                         ) {
                             items(filteredApps, key = { it.packageName }) { app ->
                                 AppCacheItem(
@@ -220,6 +225,24 @@ fun AppsScreen(
                                     onClick = { selectedAppForDetail = app }
                                 )
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
+                            }
+                        }
+
+                        // Capsule Scroll Indicator / Scrollbar (Pinned to the far right edge: 0 space)
+                        CompositionLocalProvider(
+                            LocalLayoutDirection provides LayoutDirection.Ltr
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.CenterEnd
+                            ) {
+                                LazyColumnScrollbar(
+                                    listState = listState,
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .padding(top = 4.dp, bottom = 110.dp),
+                                    thumbColor = androidGreen
+                                )
                             }
                         }
                     }

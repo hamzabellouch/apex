@@ -3,7 +3,6 @@ package com.tkno.apex.ui.main
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.ToggleOff
@@ -18,6 +17,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tkno.apex.R
+import com.tkno.apex.ui.component.ConfirmButton
+import com.tkno.apex.ui.component.DismissButton
 
 @Composable
 fun AccessibilityPermissionScreen(
@@ -133,40 +134,23 @@ fun AccessibilityPermissionScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // CANCEL Button
-                Button(
-                    onClick = onCancelClick,
-                    shape = RoundedCornerShape(20.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = cancelBtnBg),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(39.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.btn_cancel_uppercase),
-                        color = activeColor,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.5.sp
-                    )
-                }
+                DismissButton(
+                    modifier = Modifier.weight(1f),
+                    text = stringResource(R.string.btn_cancel_uppercase),
+                    contentColor = activeColor,
+                    onClick = onCancelClick
+                )
 
                 // CONTINUE Button
-                Button(
-                    onClick = onContinueClick,
-                    shape = RoundedCornerShape(20.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = activeColor),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(39.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.btn_continue_uppercase),
-                        color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.5.sp
-                    )
-                }
+                ConfirmButton(
+                    modifier = Modifier.weight(1f),
+                    text = stringResource(R.string.btn_continue_uppercase),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = activeColor,
+                        contentColor = Color.White
+                    ),
+                    onClick = onContinueClick
+                )
             }
         }
     }

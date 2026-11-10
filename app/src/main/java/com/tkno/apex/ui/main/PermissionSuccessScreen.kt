@@ -1,9 +1,8 @@
-﻿package com.tkno.apex.ui.main
+package com.tkno.apex.ui.main
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.ToggleOff
@@ -18,6 +17,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tkno.apex.R
+import com.tkno.apex.ui.component.ConfirmButton
 
 @Composable
 fun PermissionSuccessScreen(
@@ -119,22 +119,17 @@ fun PermissionSuccessScreen(
             Spacer(modifier = Modifier.weight(1f))
 
             // Bottom Full Width DONE Button
-            Button(
-                onClick = onDoneClick,
-                shape = RoundedCornerShape(20.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = accentBlue),
+            ConfirmButton(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.done_button),
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-            }
+                    .height(40.dp),
+                text = stringResource(R.string.done_button),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accentBlue,
+                    contentColor = Color.White
+                ),
+                onClick = onDoneClick
+            )
         }
     }
 }

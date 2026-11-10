@@ -6,7 +6,6 @@ import com.tkno.apex.ui.icon.HistoryOff
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -20,12 +19,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Android
-import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,6 +42,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.tkno.apex.R
 import com.tkno.apex.model.AppCacheInfo
+import com.tkno.apex.ui.component.ConfirmButton
+import com.tkno.apex.ui.component.DismissButton
 import com.tkno.apex.util.RamInfo
 
 @Composable
@@ -345,9 +342,11 @@ fun StopScreen(
             },
             containerColor = cardBg,
             confirmButton = {
-                TextButton(onClick = { showMemoryInfoDialog = false }) {
-                    Text(text = stringResource(id = R.string.stop_dialog_close), color = stopOrange, fontWeight = FontWeight.Bold)
-                }
+                DismissButton(
+                    text = stringResource(id = R.string.stop_dialog_close),
+                    contentColor = stopOrange,
+                    onClick = { showMemoryInfoDialog = false }
+                )
             }
         )
     }
@@ -435,9 +434,11 @@ fun StopScreen(
             },
             containerColor = cardBg,
             confirmButton = {
-                TextButton(onClick = { showRunningAppsDialog = false }) {
-                    Text(text = stringResource(id = R.string.stop_dialog_close), color = stopOrange, fontWeight = FontWeight.Bold)
-                }
+                DismissButton(
+                    text = stringResource(id = R.string.stop_dialog_close),
+                    contentColor = stopOrange,
+                    onClick = { showRunningAppsDialog = false }
+                )
             }
         )
     }
@@ -473,9 +474,11 @@ fun StopScreen(
             },
             containerColor = cardBg,
             confirmButton = {
-                TextButton(onClick = { showStopInfoDialog = false }) {
-                    Text(text = stringResource(id = R.string.stop_dialog_close), color = stopOrange, fontWeight = FontWeight.Bold)
-                }
+                DismissButton(
+                    text = stringResource(id = R.string.stop_dialog_close),
+                    contentColor = stopOrange,
+                    onClick = { showStopInfoDialog = false }
+                )
             }
         )
     }

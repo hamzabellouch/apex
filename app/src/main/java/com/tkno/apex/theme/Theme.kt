@@ -16,7 +16,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
@@ -24,11 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.core.os.ConfigurationCompat
-import androidx.core.text.TextUtilsCompat
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import java.util.Locale
 
 private val DarkColorScheme = darkColorScheme(
     primary = Color(0xFF48AFFF),
@@ -91,31 +86,16 @@ fun ApexTheme(
         }
     }
 
-    val currentLocale = remember(configuration) {
-        ConfigurationCompat.getLocales(android.content.res.Resources.getSystem().configuration).get(0)
-            ?: ConfigurationCompat.getLocales(configuration).get(0)
-            ?: Locale.getDefault()
+    val effectiveTag = remember(langTag, context) {
+        com.tkno.apex.util.LanguageManager.resolveEffectiveLanguageTag(context, langTag)
     }
 
-    val targetLocale = remember(langTag, currentLocale) {
-        if (langTag == "system") {
-            currentLocale
-        } else {
-            val cleanTag = when {
-                langTag.startsWith("b+") -> langTag.removePrefix("b+").replace('+', '-')
-                else -> langTag
-            }
-            Locale.forLanguageTag(cleanTag)
-        }
+    val targetLocale = remember(effectiveTag) {
+        com.tkno.apex.util.LanguageManager.getLocaleForTag(effectiveTag)
     }
 
-    val isRtl = remember(targetLocale, langTag) {
-        val custom = if (langTag != "system") com.tkno.apex.util.LanguageManager.loadCustomLanguage(context, langTag) else null
-        if (custom != null) {
-            custom.direction.equals("rtl", ignoreCase = true)
-        } else {
-            TextUtilsCompat.getLayoutDirectionFromLocale(targetLocale) == android.view.View.LAYOUT_DIRECTION_RTL
-        }
+    val isRtl = remember(effectiveTag, context) {
+        com.tkno.apex.util.LanguageManager.isRtl(context, effectiveTag)
     }
 
     val layoutDirection = if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -131,18 +111,8 @@ fun ApexTheme(
         }
     }
 
-    val updatedContext = remember(context, updatedConfig, langTag) {
-        val custom = if (langTag != "system") com.tkno.apex.util.LanguageManager.loadCustomLanguage(context, langTag) else null
-        val configContext = context.createConfigurationContext(updatedConfig)
-        if (custom != null) {
-            val dynamicResources = com.tkno.apex.util.DynamicResources(configContext.resources, custom.strings)
-            object : android.content.ContextWrapper(configContext) {
-                override fun getResources(): android.content.res.Resources = dynamicResources
-                override fun getAssets(): android.content.res.AssetManager = configContext.assets
-            }
-        } else {
-            configContext
-        }
+    val updatedContext = remember(context, effectiveTag) {
+        com.tkno.apex.util.LanguageManager.wrapContext(context, effectiveTag)
     }
 
     val typography = remember(isArabic) {

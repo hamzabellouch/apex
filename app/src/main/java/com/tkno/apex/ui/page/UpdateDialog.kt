@@ -11,11 +11,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.NewReleases
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,6 +27,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.tkno.apex.ui.component.ConfirmButton
+import com.tkno.apex.ui.component.DismissButton
 import com.tkno.apex.util.UpdateUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -62,48 +62,58 @@ fun UpdateDialog(
                     // إخفاء زر التأكيد أثناء التحميل
                 }
                 is UpdateUtil.DownloadStatus.Finished -> {
-                    Button(onClick = {
-                        if (isAutoInstallActive) {
-                            UpdateUtil.installLatestApk(context)
-                        } else {
-                            UpdateUtil.openApkLocation(context, release)
+                    ConfirmButton(
+                        text = if (isAutoInstallActive) "Install" else "Open in Files",
+                        onClick = {
+                            if (isAutoInstallActive) {
+                                UpdateUtil.installLatestApk(context)
+                            } else {
+                                UpdateUtil.openApkLocation(context, release)
+                            }
+                            onDismissRequest()
                         }
-                        onDismissRequest()
-                    }) {
-                        Text(if (isAutoInstallActive) "Install" else "Open in Files")
-                    }
+                    )
                 }
                 else -> {
-                    Button(onClick = {
-                        scope.launch(Dispatchers.IO) {
-                            runCatching {
-                                UpdateUtil.downloadApk(context, release).collect { st ->
-                                    currentDownloadStatus = st
-                                    if (st is UpdateUtil.DownloadStatus.Finished) {
-                                        withContext(Dispatchers.Main) {
-                                            if (isAutoInstallActive) {
-                                                UpdateUtil.installLatestApk(context)
-                                            } else {
-                                                UpdateUtil.openApkLocation(context, release)
+                    ConfirmButton(
+                        text = "Update Now",
+                        onClick = {
+                            scope.launch(Dispatchers.IO) {
+                                runCatching {
+                                    UpdateUtil.downloadApk(context, release).collect { st ->
+                                        currentDownloadStatus = st
+                                        if (st is UpdateUtil.DownloadStatus.Finished) {
+                                            withContext(Dispatchers.Main) {
+                                                if (isAutoInstallActive) {
+                                                    UpdateUtil.installLatestApk(context)
+                                                } else {
+                                                    UpdateUtil.openApkLocation(context, release)
+                                                }
                                             }
                                         }
                                     }
+                                }.onFailure {
+                                    it.printStackTrace()
+                                    currentDownloadStatus = UpdateUtil.DownloadStatus.NotYet
+                                    withContext(Dispatchers.Main) {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            context.getString(com.tkno.apex.R.string.app_update_failed),
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
-                            }.onFailure {
-                                it.printStackTrace()
-                                currentDownloadStatus = UpdateUtil.DownloadStatus.NotYet
                             }
                         }
-                    }) {
-                        Text("Update Now")
-                    }
+                    )
                 }
             }
         },
         dismissButton = {
-            OutlinedButton(onClick = onDismissRequest) {
-                Text(if (currentDownloadStatus is UpdateUtil.DownloadStatus.Progress) "Hide" else "Cancel")
-            }
+            DismissButton(
+                text = if (currentDownloadStatus is UpdateUtil.DownloadStatus.Progress) "Hide" else "Cancel",
+                onClick = onDismissRequest
+            )
         },
         text = {
             Column {
@@ -149,8 +159,17 @@ fun UpdateDialog(
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(bottom = 8.dp),
                             )
+                            val customUri = prefs.getString("app_update_directory_uri", null)
+                            val savedLocationText = if (!customUri.isNullOrBlank()) {
+                                val dirName = runCatching {
+                                    androidx.documentfile.provider.DocumentFile.fromTreeUri(context, android.net.Uri.parse(customUri))?.name
+                                }.getOrNull()
+                                "Saved in: ${dirName ?: "Custom Folder"}"
+                            } else {
+                                "Saved to Downloads."
+                            }
                             Text(
-                                text = if (isAutoInstallActive) "Launching installer..." else "Saved to Downloads.",
+                                text = if (isAutoInstallActive) "Launching installer..." else savedLocationText,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

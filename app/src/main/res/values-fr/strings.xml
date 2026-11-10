@@ -40,6 +40,12 @@
     <string name="check_for_updates_desc">Rechercher automatiquement la dernière version sur GitHub</string>
     <string name="app_up_to_date">La version actuelle est à jour</string>
     <string name="app_update_failed">Échec de la mise à jour vers la dernière version</string>
+    <string name="check_update_failed">Échec de la recherche de mise à jour</string>
+    <string name="set_directory">Définir le répertoire</string>
+    <string name="reset_directory">Réinitialiser le répertoire</string>
+    <string name="beta">Bêta</string>
+    <string name="get_new_features">Obtenir de nouvelles fonctionnalités</string>
+    <string name="official_release">Version officielle</string>
     <string name="update">Mettre à jour</string>
     <string name="telegram_channel">Telegram</string>
     <string name="sponsor">Sponsoriser</string>
@@ -110,6 +116,19 @@
     <string name="app_size_prefix">Taille : %1$s</string>
     <string name="cd_go_to_details">Voir les détails</string>
     <string name="app_detail_version">Version : %1$s</string>
+    <string name="app_detail_package_name">Nom du package</string>
+    <string name="app_detail_version_label">Version</string>
+    <string name="app_detail_app_type">Type d\'application</string>
+    <string name="app_detail_type_and_status">Type d\'application (État)</string>
+    <string name="app_detail_type_user">Application utilisateur</string>
+    <string name="app_detail_type_system">Application système</string>
+    <string name="app_detail_app_status">État de l\'application</string>
+    <string name="app_detail_status_enabled">Activé</string>
+    <string name="app_detail_status_disabled">Désactivé</string>
+    <string name="app_detail_status_stopped">Arrêté</string>
+    <string name="app_detail_install_source">Source d\'installation</string>
+    <string name="app_detail_source_preinstalled">Préinstallé</string>
+    <string name="app_detail_source_sideload">Installation externe (APK)</string>
     <string name="app_detail_apk_size">Taille de l\'APK</string>
     <string name="app_detail_install_date">Date d\'installation</string>
     <string name="app_detail_last_update">Dernière mise à jour</string>
@@ -149,7 +168,7 @@
     <string name="stop_dialog_total_ram">RAM totale : %1$s</string>
     <string name="stop_dialog_used_ram">RAM utilisée : %1$s (%2$d%%)</string>
     <string name="stop_dialog_free_ram">RAM libre : %1$s</string>
-    <string name="stop_dialog_close">FERMER</string>
+    <string name="stop_dialog_close">Fermer</string>
     <string name="stop_dialog_running_apps_title">Applications en cours (%1$d)</string>
     <string name="stop_dialog_no_running_apps">Aucune application active en arrière-plan.</string>
     <string name="clean_title">Nettoyage</string>
@@ -168,7 +187,7 @@
     <string name="clean_dialog_total_storage">Stockage interne total : %1$s</string>
     <string name="clean_dialog_used_storage">Stockage utilisé : %1$s</string>
     <string name="clean_dialog_clearable_cache">Cache nettoyable : %1$s</string>
-    <string name="clean_dialog_close">FERMER</string>
+    <string name="clean_dialog_close">Fermer</string>
     <string name="clean_dialog_live_cache_title">Moniteur de cache en direct</string>
     <string name="clean_dialog_live_cache_desc">Taille du cache en direct : %1$s.</string>
     <string name="clean_dialog_ok">OK</string>
@@ -266,8 +285,9 @@ le nettoyage du cache</string>
     <string name="hide_menu_button">Hide menu button</string>
     <string name="hide_menu_button_desc">Hide the menu button from screen headers while keeping drawer swipe gestures active</string>
     <string name="privacy_policy_desc">Read our privacy policy and terms</string>
-    <string name="whats_new">What\'s New</string>
-    <string name="whats_new_highlights_title">Recent updates &amp; improvements</string>
+    <string name="whats_new">Nouveautés</string>
+    <string name="whats_new_highlights_title">Dernières mises à jour et améliorations</string>
+    <string name="release_notes">Notes de version</string>
     <string name="auto_install_packages">Auto-install packages</string>
     <string name="manual_install_open_files">The update APK was downloaded. Opening file manager to install manually.</string>
     <string name="nav_statistics">Statistics</string>
@@ -308,7 +328,11 @@ le nettoyage du cache</string>
     <string name="next_week">Next week</string>
     <string name="most_used_apps">Most used apps</string>
     <string name="category_productivity_finance">Productivity and finance</string>
-    <string name="detailed_statistics">Detailed statistics</string>
+    <string name="detailed_statistics">Statistiques détaillées</string>
+    <string name="enable_statistics">Activer les statistiques</string>
+    <string name="disable_statistics">Désactiver les statistiques</string>
+    <string name="statistics_disabled">Statistiques désactivées</string>
+    <string name="statistics_disabled_description">La collecte de données et l\'affichage des statistiques sont actuellement désactivés.</string>
     <string name="no_usage_data_today">No usage data recorded for today</string>
 
     <!-- Language Packs -->

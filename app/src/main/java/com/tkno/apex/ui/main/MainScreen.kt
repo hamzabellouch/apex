@@ -24,17 +24,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material3.*
@@ -66,6 +63,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.res.stringResource
 import com.tkno.apex.R
 import com.tkno.apex.model.AppCacheInfo
+import com.tkno.apex.ui.component.ConfirmButton
+import com.tkno.apex.ui.component.DismissButton
 import com.tkno.apex.service.CacheCleanerAccessibilityService
 import com.tkno.apex.service.ServiceMode
 import com.tkno.apex.ui.page.AppUpdater
@@ -314,34 +313,184 @@ fun MainScreen(
     val menuGray = MaterialTheme.colorScheme.onSurface
     val appBackground = MaterialTheme.colorScheme.background
 
+    fun setupOperationCallbacks(packages: List<String>) {
+        successfulPackages = emptySet()
+        val initialCacheMap = installedApps.associate { it.packageName to it.cacheBytes }
+
+        val onProgress: (Int, Int, String) -> Unit = { index, total, packageName ->
+            val totalCount = if (total > 0) total else packages.size.coerceAtLeast(1)
+            currentCleaningAppIndex = (index + 1).coerceIn(1, totalCount)
+            currentCleaningPackage = packageName
+            
+            val pm = context.packageManager
+            val appLabel = try {
+                val appInfo = pm.getApplicationInfo(packageName, 0)
+                appInfo.loadLabel(pm).toString()
+            } catch (e: Exception) {
+                packageName
+            }
+            currentCleaningAppName = appLabel
+            cleaningProgress = if (totalCount > 0) ((index + 1).toFloat() / totalCount.toFloat()).coerceIn(0f, 1f) else 0f
+        }
+
+        val onItemResult: (String, Boolean, ServiceMode) -> Unit = { packageName, success, mode ->
+            if (success) {
+                successfulPackages = successfulPackages + packageName
+                if (mode == ServiceMode.FORCE_STOP) {
+                    stoppedPackages = stoppedPackages + packageName
+                } else {
+                    cleanedPackages = cleanedPackages + packageName
+                }
+                installedApps = applySessionOverrides(installedApps)
+                totalCacheBytes = installedApps.sumOf { it.cacheBytes }
+            }
+        }
+
+        val onComplete: () -> Unit = {
+            scope.launch(Dispatchers.Main) {
+                val targetSet = successfulPackages
+
+                val finishedMode = if (ManualOperationManager.isRunning) ManualOperationManager.currentMode else CacheCleanerAccessibilityService.currentMode
+                if (finishedMode == ServiceMode.FORCE_STOP) {
+                    hasCompletedStopSession = true
+                } else {
+                    hasCompletedCleanSession = true
+                }
+                completedActionType = if (finishedMode == ServiceMode.FORCE_STOP) "STOP" else "CLEAN"
+                completedAppsCount = targetSet.size
+                completedCleanedBytes = targetSet.sumOf { pkg -> initialCacheMap[pkg] ?: 0L }
+
+                // INSTANT (0ms) Main Thread UI State Update
+                currentTab = if (finishedMode == ServiceMode.FORCE_STOP) MainTab.Stop else MainTab.Clean
+                installedApps = applySessionOverrides(installedApps)
+                totalCacheBytes = installedApps.sumOf { it.cacheBytes }
+
+                showCleaningOverlay = false
+                currentCleaningPackage = null
+                currentCleaningAppIndex = packages.size
+                cleaningProgress = 1f
+                currentCleaningAppName = ""
+                currentSubScreen = SubScreen.None
+                showOperationDoneScreen = true
+
+                // Offload History Recording & OS StorageStats refresh to background thread (0ms UI lag)
+                scope.launch(Dispatchers.IO) {
+                    if (isHistoryEnabled) {
+                        val pm = context.packageManager
+                        val now = System.currentTimeMillis()
+                        if (finishedMode == ServiceMode.FORCE_STOP) {
+                            val entries = targetSet.map { pkg ->
+                                val label = try {
+                                    val info = pm.getApplicationInfo(pkg, 0)
+                                    info.loadLabel(pm).toString()
+                                } catch (e: Exception) {
+                                    pkg
+                                }
+                                com.tkno.apex.util.StopHistoryEntry(packageName = pkg, appName = label, timestamp = now)
+                            }
+                            com.tkno.apex.util.HistoryManager.addStopRecords(context, entries)
+                        } else {
+                            val entries = targetSet.map { pkg ->
+                                val appInfo = installedApps.find { it.packageName == pkg }
+                                val label = appInfo?.name ?: try {
+                                    val info = pm.getApplicationInfo(pkg, 0)
+                                    info.loadLabel(pm).toString()
+                                } catch (e: Exception) {
+                                    pkg
+                                }
+                                val bytes = initialCacheMap[pkg] ?: appInfo?.cacheBytes ?: 0L
+                                com.tkno.apex.util.CleanHistoryEntry(packageName = pkg, appName = label, bytesCleared = bytes, timestamp = now)
+                            }
+                            com.tkno.apex.util.HistoryManager.addCleanRecords(context, entries)
+                        }
+                    }
+
+                    val freshApps = applySessionOverrides(AppStorageHelper.getInstalledAppsWithCache(context, forceRefresh = true))
+                    val freshTotalBytes = freshApps.sumOf { it.cacheBytes }
+                    val freshTotalStorage = AppStorageHelper.getTotalStorageBytes(context)
+                    val freshUsedStorage = AppStorageHelper.getUsedStorageBytes(context)
+                    
+                    withContext(Dispatchers.Main) {
+                        installedApps = freshApps
+                        totalCacheBytes = freshTotalBytes
+                        totalStorageBytes = freshTotalStorage
+                        usedStorageBytes = freshUsedStorage
+                    }
+                }
+            }
+        }
+
+        CacheCleanerAccessibilityService.progressCallback = onProgress
+        CacheCleanerAccessibilityService.itemResultCallback = onItemResult
+        CacheCleanerAccessibilityService.completionCallback = onComplete
+
+        ManualOperationManager.progressCallback = onProgress
+        ManualOperationManager.itemResultCallback = onItemResult
+        ManualOperationManager.completionCallback = onComplete
+    }
+
     fun startAutoOperation(packages: List<String>, mode: ServiceMode) {
-        if (packages.isEmpty()) {
+        val effectivePackages = if (mode == ServiceMode.FORCE_STOP) {
+            packages.filter { !AppStorageHelper.isProtectedFromStop(it) }
+        } else {
+            packages
+        }
+        if (effectivePackages.isEmpty()) {
             val toastRes = if (mode == ServiceMode.FORCE_STOP) R.string.toast_all_bg_apps_stopped else R.string.toast_all_cache_cleaned
             Toast.makeText(context, context.getString(toastRes), Toast.LENGTH_SHORT).show()
             return
         }
-        currentProcessingPackages = packages
+        currentProcessingPackages = effectivePackages
         if (mode == ServiceMode.CLEAR_CACHE) {
             completedCleanedBytes = filteredTotalCacheBytes
         }
+        currentCleaningAppIndex = 1
+        val firstPkg = effectivePackages.first()
+        currentCleaningPackage = firstPkg
+        val pm = context.packageManager
+        currentCleaningAppName = try {
+            val info = pm.getApplicationInfo(firstPkg, 0)
+            info.loadLabel(pm).toString()
+        } catch (e: Exception) {
+            firstPkg
+        }
+        cleaningProgress = if (effectivePackages.isNotEmpty()) (1f / effectivePackages.size.toFloat()) else 0f
         showCleaningOverlay = true
+        setupOperationCallbacks(effectivePackages)
         onEnterPip()
-        CacheCleanerAccessibilityService.startCleaning(context, packages, mode = mode)
+        CacheCleanerAccessibilityService.startCleaning(context, effectivePackages, mode = mode)
     }
 
     fun startManualOperation(packages: List<String>, mode: ServiceMode) {
-        if (packages.isEmpty()) {
+        val effectivePackages = if (mode == ServiceMode.FORCE_STOP) {
+            packages.filter { !AppStorageHelper.isProtectedFromStop(it) }
+        } else {
+            packages
+        }
+        if (effectivePackages.isEmpty()) {
             val toastRes = if (mode == ServiceMode.FORCE_STOP) R.string.toast_all_bg_apps_stopped else R.string.toast_all_cache_cleaned
             Toast.makeText(context, context.getString(toastRes), Toast.LENGTH_SHORT).show()
             return
         }
-        currentProcessingPackages = packages
+        currentProcessingPackages = effectivePackages
         if (mode == ServiceMode.CLEAR_CACHE) {
             completedCleanedBytes = filteredTotalCacheBytes
         }
+        currentCleaningAppIndex = 1
+        val firstPkg = effectivePackages.first()
+        currentCleaningPackage = firstPkg
+        val pm = context.packageManager
+        currentCleaningAppName = try {
+            val info = pm.getApplicationInfo(firstPkg, 0)
+            info.loadLabel(pm).toString()
+        } catch (e: Exception) {
+            firstPkg
+        }
+        cleaningProgress = if (effectivePackages.isNotEmpty()) (1f / effectivePackages.size.toFloat()) else 0f
         showCleaningOverlay = true
+        setupOperationCallbacks(effectivePackages)
         onEnterPip()
-        ManualOperationManager.start(context, packages, mode = mode)
+        ManualOperationManager.start(context, effectivePackages, mode = mode)
     }
 
     fun handleStartStop(forcedMode: Int? = null) {
@@ -468,121 +617,9 @@ fun MainScreen(
         }
     }
 
-    // Set up progress callbacks from the accessibility & manual services
+    // Clean up callbacks if cleaning overlay is closed
     LaunchedEffect(showCleaningOverlay) {
-        if (showCleaningOverlay) {
-            successfulPackages = emptySet()
-            val initialCacheMap = installedApps.associate { it.packageName to it.cacheBytes }
-
-            val onProgress: (Int, Int, String) -> Unit = { index, total, packageName ->
-                currentCleaningAppIndex = index + 1
-                currentCleaningPackage = packageName
-                
-                val pm = context.packageManager
-                val appLabel = try {
-                    val appInfo = pm.getApplicationInfo(packageName, 0)
-                    appInfo.loadLabel(pm).toString()
-                } catch (e: Exception) {
-                    packageName
-                }
-                currentCleaningAppName = appLabel
-                cleaningProgress = if (total > 0) index.toFloat() / total.toFloat() else 0f
-            }
-
-            val onItemResult: (String, Boolean, ServiceMode) -> Unit = { packageName, success, mode ->
-                if (success) {
-                    successfulPackages = successfulPackages + packageName
-                    if (mode == ServiceMode.FORCE_STOP) {
-                        stoppedPackages = stoppedPackages + packageName
-                    } else {
-                        cleanedPackages = cleanedPackages + packageName
-                    }
-                    installedApps = applySessionOverrides(installedApps)
-                    totalCacheBytes = installedApps.sumOf { it.cacheBytes }
-                }
-            }
-
-            val onComplete: () -> Unit = {
-                scope.launch(Dispatchers.Main) {
-                    val targetSet = successfulPackages
-
-                    val finishedMode = if (ManualOperationManager.isRunning) ManualOperationManager.currentMode else CacheCleanerAccessibilityService.currentMode
-                    if (finishedMode == ServiceMode.FORCE_STOP) {
-                        hasCompletedStopSession = true
-                    } else {
-                        hasCompletedCleanSession = true
-                    }
-                    completedActionType = if (finishedMode == ServiceMode.FORCE_STOP) "STOP" else "CLEAN"
-                    completedAppsCount = targetSet.size
-                    completedCleanedBytes = targetSet.sumOf { pkg -> initialCacheMap[pkg] ?: 0L }
-
-                    // INSTANT (0ms) Main Thread UI State Update
-                    currentTab = if (finishedMode == ServiceMode.FORCE_STOP) MainTab.Stop else MainTab.Clean
-                    installedApps = applySessionOverrides(installedApps)
-                    totalCacheBytes = installedApps.sumOf { it.cacheBytes }
-
-                    showCleaningOverlay = false
-                    currentCleaningPackage = null
-                    currentCleaningAppIndex = 0
-                    currentCleaningAppName = ""
-                    currentSubScreen = SubScreen.None
-                    showOperationDoneScreen = true
-
-                    // Offload History Recording & OS StorageStats refresh to background thread (0ms UI lag)
-                    scope.launch(Dispatchers.IO) {
-                        if (isHistoryEnabled) {
-                            val pm = context.packageManager
-                            val now = System.currentTimeMillis()
-                            if (finishedMode == ServiceMode.FORCE_STOP) {
-                                val entries = targetSet.map { pkg ->
-                                    val label = try {
-                                        val info = pm.getApplicationInfo(pkg, 0)
-                                        info.loadLabel(pm).toString()
-                                    } catch (e: Exception) {
-                                        pkg
-                                    }
-                                    com.tkno.apex.util.StopHistoryEntry(packageName = pkg, appName = label, timestamp = now)
-                                }
-                                com.tkno.apex.util.HistoryManager.addStopRecords(context, entries)
-                            } else {
-                                val entries = targetSet.map { pkg ->
-                                    val appInfo = installedApps.find { it.packageName == pkg }
-                                    val label = appInfo?.name ?: try {
-                                        val info = pm.getApplicationInfo(pkg, 0)
-                                        info.loadLabel(pm).toString()
-                                    } catch (e: Exception) {
-                                        pkg
-                                    }
-                                    val bytes = initialCacheMap[pkg] ?: appInfo?.cacheBytes ?: 0L
-                                    com.tkno.apex.util.CleanHistoryEntry(packageName = pkg, appName = label, bytesCleared = bytes, timestamp = now)
-                                }
-                                com.tkno.apex.util.HistoryManager.addCleanRecords(context, entries)
-                            }
-                        }
-
-                        val freshApps = applySessionOverrides(AppStorageHelper.getInstalledAppsWithCache(context, forceRefresh = true))
-                        val freshTotalBytes = freshApps.sumOf { it.cacheBytes }
-                        val freshTotalStorage = AppStorageHelper.getTotalStorageBytes(context)
-                        val freshUsedStorage = AppStorageHelper.getUsedStorageBytes(context)
-                        
-                        withContext(Dispatchers.Main) {
-                            installedApps = freshApps
-                            totalCacheBytes = freshTotalBytes
-                            totalStorageBytes = freshTotalStorage
-                            usedStorageBytes = freshUsedStorage
-                        }
-                    }
-                }
-            }
-
-            CacheCleanerAccessibilityService.progressCallback = onProgress
-            CacheCleanerAccessibilityService.itemResultCallback = onItemResult
-            CacheCleanerAccessibilityService.completionCallback = onComplete
-
-            ManualOperationManager.progressCallback = onProgress
-            ManualOperationManager.itemResultCallback = onItemResult
-            ManualOperationManager.completionCallback = onComplete
-        } else {
+        if (!showCleaningOverlay && !showOperationDoneScreen) {
             CacheCleanerAccessibilityService.stopCleaning()
             ManualOperationManager.stop(context)
             currentCleaningPackage = null
@@ -596,6 +633,8 @@ fun MainScreen(
             CacheCleanerAccessibilityService.currentMode == ServiceMode.FORCE_STOP
         }
         val pipAccentColor = if (isForceStopMode) stopOrange else accentBlue
+        val totalCount = currentProcessingPackages.size.coerceAtLeast(1)
+        val displayIndex = currentCleaningAppIndex.coerceIn(1, totalCount)
 
         Column(
             modifier = Modifier
@@ -619,8 +658,13 @@ fun MainScreen(
                     .weight(1f)
                     .padding(horizontal = 12.dp, vertical = 2.dp)
             ) {
+                val titleText = when {
+                    showOperationDoneScreen -> stringResource(R.string.done)
+                    isForceStopMode -> stringResource(R.string.pip_force_stopping)
+                    else -> stringResource(R.string.pip_cleaning_cache)
+                }
                 Text(
-                    text = if (isForceStopMode) stringResource(R.string.pip_force_stopping) else stringResource(R.string.pip_cleaning_cache),
+                    text = titleText,
                     color = Color.White,
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold,
@@ -637,8 +681,13 @@ fun MainScreen(
                     .background(pipAccentColor),
                 contentAlignment = Alignment.Center
             ) {
+                val statusText = if (showOperationDoneScreen) {
+                    stringResource(R.string.done)
+                } else {
+                    currentCleaningAppName
+                }
                 Text(
-                    text = "# $currentCleaningAppIndex/${currentProcessingPackages.size.coerceAtLeast(1)} $currentCleaningAppName",
+                    text = "\u200E# $displayIndex/$totalCount\u200E  $statusText",
                     color = Color(0xFF090D10),
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold,
@@ -1484,14 +1533,10 @@ fun MainScreen(
                     },
                     confirmButton = {},
                     dismissButton = {
-                        TextButton(onClick = { showModeSelectionDialog = null }) {
-                            Text(
-                                text = stringResource(id = R.string.cancel),
-                                color = if (isStop) stopOrange else accentBlue,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        DismissButton(
+                            text = stringResource(id = R.string.cancel),
+                            onClick = { showModeSelectionDialog = null }
+                        )
                     }
                 )
             }
@@ -1564,7 +1609,7 @@ fun MainScreen(
                                 trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                             )
                             Text(
-                                text = "# $currentCleaningAppIndex/${currentProcessingPackages.size.coerceAtLeast(1)}",
+                                text = "\u200E# ${currentCleaningAppIndex.coerceIn(1, currentProcessingPackages.size.coerceAtLeast(1))}/${currentProcessingPackages.size.coerceAtLeast(1)}\u200E",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1573,43 +1618,37 @@ fun MainScreen(
                     confirmButton = {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TextButton(
+                            DismissButton(
+                                text = stringResource(id = R.string.stop_action_dialog_cancel),
                                 onClick = {
                                     ManualOperationManager.stop(context, returnToApp = true)
                                 }
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = stringResource(id = R.string.stop_action_dialog_cancel),
-                                    color = MaterialTheme.colorScheme.error,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Row {
-                                TextButton(
+                                DismissButton(
+                                    text = stringResource(id = R.string.skip_app),
+                                    icon = null,
                                     onClick = {
                                         ManualOperationManager.skipCurrentApp(context)
                                     }
-                                ) {
-                                    Text(
-                                        text = stringResource(id = R.string.skip_app),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                TextButton(
+                                )
+                                ConfirmButton(
+                                    text = stringResource(id = R.string.open_settings),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = accentColor,
+                                        contentColor = Color.White
+                                    ),
                                     onClick = {
                                         onEnterPip()
                                         ManualOperationManager.retryCurrentApp(context)
                                     }
-                                ) {
-                                    Text(
-                                        text = stringResource(id = R.string.open_settings),
-                                        color = accentColor,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                                )
                             }
                         }
                     }
@@ -1636,6 +1675,9 @@ fun MainScreen(
                         showOperationDoneScreen = false
                         stoppedPackages = emptySet()
                         cleanedPackages = emptySet()
+                        currentCleaningAppIndex = 0
+                        currentCleaningAppName = ""
+                        cleaningProgress = 0f
                         AppStorageHelper.invalidateCache()
                     }
                 )

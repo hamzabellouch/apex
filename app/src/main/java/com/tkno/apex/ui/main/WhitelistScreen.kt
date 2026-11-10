@@ -3,6 +3,7 @@ package com.tkno.apex.ui.main
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -10,14 +11,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -34,12 +32,15 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.tkno.apex.R
 import com.tkno.apex.ui.component.BackButton
+import com.tkno.apex.ui.component.ConfirmButton
+import com.tkno.apex.ui.component.DismissButton
 import com.tkno.apex.model.AppCacheInfo
 
 enum class WhitelistType {
     STOP, CLEAN
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WhitelistScreen(
     type: WhitelistType,
@@ -62,14 +63,10 @@ fun WhitelistScreen(
 
     var showAddAppDialog by remember { mutableStateOf(false) }
     var selectedPackages by remember { mutableStateOf(setOf<String>()) }
-    var isDialogSearchOpen by remember { mutableStateOf(false) }
-    var dialogSearchQuery by remember { mutableStateOf("") }
 
     BackHandler(enabled = showAddAppDialog) {
         showAddAppDialog = false
         selectedPackages = emptySet()
-        isDialogSearchOpen = false
-        dialogSearchQuery = ""
     }
 
     val whitelistedApps = remember(allApps, whitelistedPackages) {
@@ -78,17 +75,6 @@ fun WhitelistScreen(
 
     val availableAppsToAdd = remember(allApps, whitelistedPackages) {
         allApps.filter { it.packageName !in whitelistedPackages }.sortedBy { it.name.lowercase() }
-    }
-
-    val filteredAvailableAppsToAdd = remember(availableAppsToAdd, dialogSearchQuery) {
-        if (dialogSearchQuery.isBlank()) {
-            availableAppsToAdd
-        } else {
-            val query = dialogSearchQuery.trim().lowercase()
-            availableAppsToAdd.filter {
-                it.name.lowercase().contains(query) || it.packageName.lowercase().contains(query)
-            }
-        }
     }
 
     Box(
@@ -248,8 +234,6 @@ fun WhitelistScreen(
         FloatingActionButton(
             onClick = {
                 selectedPackages = emptySet()
-                isDialogSearchOpen = false
-                dialogSearchQuery = ""
                 showAddAppDialog = true
             },
             containerColor = fabBgColor,
@@ -268,109 +252,78 @@ fun WhitelistScreen(
             )
         }
 
-        // Dialog for Multi-Selection of apps to add to Whitelist
+        // Bottom Sheet for Multi-Selection of apps to add to Whitelist
         if (showAddAppDialog) {
-            AlertDialog(
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+            ModalBottomSheet(
                 onDismissRequest = {
                     showAddAppDialog = false
                     selectedPackages = emptySet()
-                    isDialogSearchOpen = false
-                    dialogSearchQuery = ""
                 },
-                title = {
+                sheetState = sheetState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(top = 56.dp),
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                dragHandle = {
+                    Surface(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                        shape = CircleShape
+                    ) {
+                        Box(modifier = Modifier.size(width = 36.dp, height = 4.dp))
+                    }
+                },
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                ) {
+                    // Header Row with Title
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (selectedPackages.isEmpty()) stringResource(R.string.whitelist_dialog_title_add) else stringResource(R.string.whitelist_dialog_title_selected, selectedPackages.size),
+                            text = if (selectedPackages.isEmpty())
+                                stringResource(R.string.whitelist_dialog_title_add)
+                            else
+                                stringResource(R.string.whitelist_dialog_title_selected, selectedPackages.size),
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold
                         )
-                        IconButton(
-                            onClick = {
-                                isDialogSearchOpen = !isDialogSearchOpen
-                                if (!isDialogSearchOpen) {
-                                    dialogSearchQuery = ""
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = stringResource(R.string.search_apps),
-                                tint = if (isDialogSearchOpen) activeAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
-                },
-                text = {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        if (isDialogSearchOpen) {
-                            OutlinedTextField(
-                                value = dialogSearchQuery,
-                                onValueChange = { dialogSearchQuery = it },
-                                placeholder = {
-                                    Text(
-                                        text = stringResource(R.string.search_apps),
-                                        fontSize = 14.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Default.Search,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                trailingIcon = {
-                                    if (dialogSearchQuery.isNotEmpty()) {
-                                        IconButton(onClick = { dialogSearchQuery = "" }) {
-                                            Icon(
-                                                imageVector = Icons.Default.Clear,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                },
-                                singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = activeAccent,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 12.dp)
-                            )
-                        }
 
-                        if (availableAppsToAdd.isEmpty()) {
+                    // Apps List / Empty State
+                    if (availableAppsToAdd.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Text(
                                 text = stringResource(R.string.whitelist_dialog_all_apps_added),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 14.sp
-                            )
-                        } else if (filteredAvailableAppsToAdd.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.apps_no_apps_found),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 14.sp,
-                                modifier = Modifier.padding(vertical = 16.dp)
+                                textAlign = TextAlign.Center
                             )
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 350.dp)
-                            ) {
-                                items(filteredAvailableAppsToAdd, key = { it.packageName }) { app ->
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            items(availableAppsToAdd, key = { it.packageName }) { app ->
                                 val isSelected = app.packageName in selectedPackages
                                 Row(
                                     modifier = Modifier
@@ -429,71 +382,82 @@ fun WhitelistScreen(
                                         )
                                     }
 
-                                    Checkbox(
-                                        checked = isSelected,
-                                        onCheckedChange = { checked ->
-                                            selectedPackages = if (checked) {
-                                                selectedPackages + app.packageName
-                                            } else {
-                                                selectedPackages - app.packageName
-                                            }
-                                        },
-                                        colors = CheckboxDefaults.colors(
-                                            checkedColor = activeAccent,
-                                            uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            checkmarkColor = Color.White
-                                        )
-                                    )
+                                    // Circular Selection Indicator
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(end = 6.dp)
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isSelected) activeAccent else Color.Transparent)
+                                            .border(
+                                                width = if (isSelected) 0.dp else 2.dp,
+                                                color = if (isSelected) Color.Transparent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            },
-            containerColor = cardBg,
-                dismissButton = {
-                    TextButton(
-                        onClick = {
-                            showAddAppDialog = false
-                            selectedPackages = emptySet()
-                            isDialogSearchOpen = false
-                            dialogSearchQuery = ""
-                        }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        thickness = 1.dp
+                    )
+
+                    // Action Buttons (Dismiss & Confirm)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 12.dp)
+                            .navigationBarsPadding(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
+                        DismissButton(
                             text = stringResource(R.string.cancel),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            if (selectedPackages.isNotEmpty()) {
-                                onAddPackages(selectedPackages)
+                            contentColor = activeAccent,
+                            onClick = {
                                 showAddAppDialog = false
                                 selectedPackages = emptySet()
-                                isDialogSearchOpen = false
-                                dialogSearchQuery = ""
                             }
-                        },
-                        enabled = selectedPackages.isNotEmpty(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = activeAccent,
-                            contentColor = Color.White,
-                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        ),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = if (selectedPackages.isEmpty()) stringResource(R.string.whitelist_dialog_add_btn) else stringResource(R.string.whitelist_dialog_add_count_btn, selectedPackages.size),
-                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        ConfirmButton(
+                            text = if (selectedPackages.isEmpty())
+                                stringResource(R.string.whitelist_dialog_add_btn)
+                            else
+                                stringResource(R.string.whitelist_dialog_add_count_btn, selectedPackages.size),
+                            enabled = selectedPackages.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = activeAccent,
+                                contentColor = Color.White,
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            ),
+                            onClick = {
+                                if (selectedPackages.isNotEmpty()) {
+                                    onAddPackages(selectedPackages)
+                                    showAddAppDialog = false
+                                    selectedPackages = emptySet()
+                                }
+                            }
                         )
                     }
                 }
-            )
+            }
         }
     }
 }

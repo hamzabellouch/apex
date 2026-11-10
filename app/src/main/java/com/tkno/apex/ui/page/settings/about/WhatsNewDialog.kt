@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -32,11 +33,12 @@ import androidx.compose.ui.window.DialogProperties
 import com.tkno.apex.R
 import com.tkno.apex.theme.getAppTypography
 import com.tkno.apex.ui.icon.MenuBook
-import com.tkno.apex.ui.icon.Translate
+import java.util.Locale
 
 private data class WhatsNewItem(
     val textEn: String,
     val textAr: String,
+    val textFr: String = "Comme toujours, nous avons inclus des améliorations de performances pour une meilleure expérience d'application. Merci d'avoir choisi Apex !",
     @DrawableRes val beforeImage: Int? = null,
     @DrawableRes val afterImage: Int? = null,
     @DrawableRes val singleImage: Int? = null,
@@ -45,22 +47,40 @@ private data class WhatsNewItem(
 @Composable
 fun WhatsNewDialog(
     onDismissRequest: () -> Unit,
-    versionName: String = "0.1.1-beta",
-    releaseDate: String = "October 16, 2026",
+    versionName: String = "0.1.2-beta",
+    releaseDate: String = "November 10, 2026",
     releasesUrl: String = "https://github.com/hamzabellouch/apex/releases",
 ) {
-    var isArabic by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val currentLocale = remember(context) {
+        val config = context.resources.configuration
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+            config.locales.get(0) ?: Locale.getDefault()
+        } else {
+            @Suppress("DEPRECATION")
+            config.locale ?: Locale.getDefault()
+        }
+    }
+    val lang = currentLocale.language.lowercase(Locale.ROOT)
+    val isArabic = lang == "ar"
+    val isFrench = lang == "fr"
+
     val uriHandler = LocalUriHandler.current
 
     val formattedVersion = if (versionName.startsWith("v", ignoreCase = true)) versionName else "v$versionName"
-    val dateText = if (isArabic) "16 أكتوبر 2026" else releaseDate
-    val titleText = if (isArabic) "ما الجديد" else stringResource(R.string.whats_new)
-    val highlightsTitleText = if (isArabic) "أحدث التحديثات والتحسينات" else stringResource(R.string.whats_new_highlights_title)
+    val dateText = when {
+        isArabic -> "10 نوفمبر 2026"
+        isFrench -> "10 novembre 2026"
+        else -> releaseDate
+    }
+    val titleText = stringResource(R.string.whats_new)
+    val highlightsTitleText = stringResource(R.string.whats_new_highlights_title)
 
     val updateItems = listOf(
         WhatsNewItem(
             textEn = "As always, we've included improvements to performance for a better app experience. Thanks for choosing Apex!",
-            textAr = "كما هو الحال دائمًا، قمنا بتضمين تحسينات في الأداء لتجربة تطبيق أفضل. شكرًا لاختيارك Apex!"
+            textAr = "كما هو الحال دائمًا، قمنا بتضمين تحسينات في الأداء لتجربة تطبيق أفضل. شكرًا لاختيارك Apex!",
+            textFr = "Comme toujours, nous avons inclus des améliorations de performances pour une meilleure expérience d'application. Merci d'avoir choisi Apex !"
         )
     )
 
@@ -169,7 +189,11 @@ fun WhatsNewDialog(
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
                                     Text(
-                                        text = if (isArabic) item.textAr else item.textEn,
+                                        text = when {
+                                            isArabic -> item.textAr
+                                            isFrench -> item.textFr
+                                            else -> item.textEn
+                                        },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         lineHeight = 20.sp
@@ -234,81 +258,44 @@ fun WhatsNewDialog(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        // Bottom Action Capsules (Language Toggle & Release Notes)
-                        CompositionLocalProvider(
-                            LocalLayoutDirection provides LayoutDirection.Ltr
+                        // Bottom Action: Release Notes Capsule Button (Centered)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.clip(CircleShape)
                             ) {
-                                // Language Toggle Capsule Button (Arabic / English)
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    modifier = Modifier.clip(CircleShape)
+                                Row(
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClick = {
+                                                try {
+                                                    uriHandler.openUri(releasesUrl)
+                                                } catch (_: Exception) { }
+                                            }
+                                        )
+                                        .padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .height(36.dp)
-                                            .clickable(
-                                                role = Role.Button,
-                                                onClick = { isArabic = !isArabic }
-                                            )
-                                            .padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Translate,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = if (isArabic) "English" else "Arabic",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                    }
-                                }
-
-                                // Release Notes Capsule Button
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    modifier = Modifier.clip(CircleShape)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .height(36.dp)
-                                            .clickable(
-                                                role = Role.Button,
-                                                onClick = {
-                                                    try {
-                                                        uriHandler.openUri(releasesUrl)
-                                                    } catch (_: Exception) { }
-                                                }
-                                            )
-                                            .padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = MenuBook,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = if (isArabic) "ملاحظات الإصدار" else "Release Notes",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = MenuBook,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.release_notes),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
                                 }
                             }
                         }

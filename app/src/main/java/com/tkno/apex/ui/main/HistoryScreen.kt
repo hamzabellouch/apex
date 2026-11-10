@@ -12,10 +12,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,17 +24,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.tkno.apex.R
 import com.tkno.apex.ui.component.BackButton
-import com.tkno.apex.util.CleanHistoryEntry
+import com.tkno.apex.ui.component.ConfirmButton
+import com.tkno.apex.ui.component.DismissButton
 import com.tkno.apex.util.HistoryManager
 import com.tkno.apex.util.HistoryTimePeriod
-import com.tkno.apex.util.StopHistoryEntry
 
 enum class HistoryMode {
     CLEAN, STOP
@@ -545,7 +542,12 @@ fun HistoryScreen(
                     )
                 },
                 confirmButton = {
-                    TextButton(
+                    ConfirmButton(
+                        text = stringResource(R.string.history_clear_all),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
                         onClick = {
                             if (mode == HistoryMode.CLEAN) {
                                 HistoryManager.clearCleanHistory(context)
@@ -555,14 +557,13 @@ fun HistoryScreen(
                             refreshHistory()
                             showClearConfirmation = false
                         }
-                    ) {
-                        Text(stringResource(R.string.history_clear_all), color = Color(0xFFFF5252), fontWeight = FontWeight.Bold)
-                    }
+                    )
                 },
                 dismissButton = {
-                    TextButton(onClick = { showClearConfirmation = false }) {
-                        Text(stringResource(R.string.cancel), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    DismissButton(
+                        text = stringResource(R.string.cancel),
+                        onClick = { showClearConfirmation = false }
+                    )
                 }
             )
         }

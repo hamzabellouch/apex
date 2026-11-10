@@ -6,7 +6,6 @@ import com.tkno.apex.ui.icon.HistoryOff
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -16,13 +15,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.DonutLarge
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Storage
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -39,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
 import com.tkno.apex.R
+import com.tkno.apex.ui.component.ConfirmButton
+import com.tkno.apex.ui.component.DismissButton
 import com.tkno.apex.util.AppStorageHelper
 
 @Composable
@@ -343,9 +340,10 @@ fun CleanScreen(
             },
             containerColor = cardBg,
             confirmButton = {
-                TextButton(onClick = { showStorageDetailsDialog = false }) {
-                    Text(text = stringResource(id = R.string.clean_dialog_close), color = accentBlue, fontWeight = FontWeight.Bold)
-                }
+                DismissButton(
+                    text = stringResource(id = R.string.clean_dialog_close),
+                    onClick = { showStorageDetailsDialog = false }
+                )
             }
         )
     }
@@ -371,9 +369,10 @@ fun CleanScreen(
             },
             containerColor = cardBg,
             confirmButton = {
-                TextButton(onClick = { showLiveCacheDialog = false }) {
-                    Text(text = stringResource(id = R.string.clean_dialog_ok), color = accentBlue, fontWeight = FontWeight.Bold)
-                }
+                ConfirmButton(
+                    text = stringResource(id = R.string.clean_dialog_ok),
+                    onClick = { showLiveCacheDialog = false }
+                )
             }
         )
     }
@@ -409,9 +408,10 @@ fun CleanScreen(
             },
             containerColor = cardBg,
             confirmButton = {
-                TextButton(onClick = { showCleanInfoDialog = false }) {
-                    Text(text = stringResource(id = R.string.clean_dialog_close), color = accentBlue, fontWeight = FontWeight.Bold)
-                }
+                DismissButton(
+                    text = stringResource(id = R.string.clean_dialog_close),
+                    onClick = { showCleanInfoDialog = false }
+                )
             }
         )
     }
