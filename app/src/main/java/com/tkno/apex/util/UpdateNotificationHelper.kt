@@ -12,25 +12,27 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.tkno.apex.MainActivity
+import com.tkno.apex.NotificationActionReceiver
 import com.tkno.apex.R
 
 object UpdateNotificationHelper {
 
     const val CHANNEL_ID = "app_updates_channel"
-    const val NOTIFICATION_ID = 1001
+    const val UPDATE_NOTIFICATION_ID = 999
 
     const val EXTRA_NAVIGATE_TO = "navigate_to"
     const val NAV_TARGET_AUTO_UPDATE = "auto_update"
     const val EXTRA_TRIGGER_UPDATE = "trigger_update"
 
-    private const val PREF_LAST_NOTIFIED_TAG = "last_notified_update_tag"
-
     fun createNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val name = "App Updates"
             val descriptionText = "Notifications about new updates"
-            val importance = NotificationManager.IMPORTANCE_DEFAULT
-            val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                name,
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
                 description = descriptionText
             }
             val notificationManager =
@@ -39,134 +41,154 @@ object UpdateNotificationHelper {
         }
     }
 
-    fun showDownloadProgressNotification(context: Context, release: UpdateUtil.Release, percent: Int) {
+    private fun hasNotificationPermission(context: Context): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val permissionGranted = ContextCompat.checkSelfPermission(
+            return ContextCompat.checkSelfPermission(
                 context,
-                Manifest.permission.POST_NOTIFICATIONS
+                Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
-            if (!permissionGranted) return
         }
+        return true
+    }
 
+    fun cancelNotification(context: Context, notificationId: Int) {
+        NotificationManagerCompat.from(context).cancel(notificationId)
+    }
+
+    fun notifyProgress(
+        context: Context,
+        title: String,
+        notificationId: Int = UPDATE_NOTIFICATION_ID,
+        progress: Int,
+        text: String,
+    ) {
+        if (!hasNotificationPermission(context)) return
         createNotificationChannel(context)
 
-        val releaseTag = release.tagName ?: release.name ?: ""
-        val title = "Downloading update: $releaseTag"
-        val contentText = "$percent%"
-
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
-            .setContentText(contentText)
-            .setProgress(100, percent, false)
+            .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setProgress(100, progress.coerceIn(0, 100), progress <= 0)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
 
-        try {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
-        } catch (e: SecurityException) {
-            e.printStackTrace()
+        runCatching {
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
         }
     }
 
-    fun showDownloadCompletedNotification(context: Context, release: UpdateUtil.Release) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val permissionGranted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!permissionGranted) return
-        }
-
+    fun finishNotification(
+        context: Context,
+        notificationId: Int = UPDATE_NOTIFICATION_ID,
+        title: String,
+        text: String,
+    ) {
+        if (!hasNotificationPermission(context)) return
         createNotificationChannel(context)
 
-        val releaseTag = release.tagName ?: release.name ?: ""
-        val prefs = context.getSharedPreferences("apex_prefs", Context.MODE_PRIVATE)
-        val customUriString = prefs.getString("app_update_directory_uri", null)
-
-        val openFilesIntent = if (!customUriString.isNullOrBlank()) {
-            Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(android.net.Uri.parse(customUriString), "vnd.android.document/directory")
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION
-            }
-        } else {
-            Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-        }
-
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            NOTIFICATION_ID,
-            openFilesIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val title = "Update downloaded: $releaseTag"
-        val message = "Download finished. Tap to open file or install."
-
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
-            .setContentText(message)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
+            .setContentText(text)
             .setOngoing(false)
+            .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .build()
 
-        try {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
-        } catch (e: SecurityException) {
-            e.printStackTrace()
+        runCatching {
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
         }
     }
 
-    fun showUpdateAvailableNotification(context: Context, release: UpdateUtil.Release) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val permissionGranted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!permissionGranted) return
-        }
-
+    fun showUpdateNotification(context: Context, releaseName: String) {
+        if (!hasNotificationPermission(context)) return
         createNotificationChannel(context)
 
-        val releaseTag = release.tagName ?: release.name ?: ""
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_NAVIGATE_TO, NAV_TARGET_AUTO_UPDATE)
             putExtra(EXTRA_TRIGGER_UPDATE, true)
         }
-
         val pendingIntent = PendingIntent.getActivity(
             context,
-            999,
+            UPDATE_NOTIFICATION_ID,
             intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val title = "New update available: $releaseTag"
-        val message = "Tap to open and update to the latest version."
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(context.getString(R.string.update_available_title))
+            .setContentText("${context.getString(R.string.update_available_desc)} ($releaseName)")
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .addAction(0, context.getString(R.string.download), pendingIntent)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        runCatching {
+            NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, builder.build())
+        }
+    }
+
+    fun showUpdateDownloadProgressNotification(
+        context: Context,
+        progress: Int,
+        releaseName: String,
+    ) {
+        if (!hasNotificationPermission(context)) return
+        createNotificationChannel(context)
+
+        val title = context.getString(R.string.downloading) + " ($releaseName)"
+        val text = "$progress%"
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
-            .setContentText(message)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .build()
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setProgress(100, progress.coerceIn(0, 100), progress <= 0)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
 
-        try {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
-        } catch (e: SecurityException) {
-            e.printStackTrace()
+        runCatching {
+            NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, builder.build())
+        }
+    }
+
+    fun showUpdateReadyNotification(
+        context: Context,
+        releaseName: String,
+        apkPath: String? = null,
+    ) {
+        if (!hasNotificationPermission(context)) return
+        createNotificationChannel(context)
+
+        val intent = Intent(context, NotificationActionReceiver::class.java).apply {
+            putExtra(NotificationActionReceiver.NOTIFICATION_ID_KEY, UPDATE_NOTIFICATION_ID)
+            putExtra(NotificationActionReceiver.ACTION_KEY, NotificationActionReceiver.ACTION_INSTALL_APK)
+            if (!apkPath.isNullOrBlank()) {
+                putExtra(NotificationActionReceiver.APK_PATH_KEY, apkPath)
+            }
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            UPDATE_NOTIFICATION_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(context.getString(R.string.update_downloaded_title))
+            .setContentText(context.getString(R.string.update_downloaded_desc, releaseName))
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .setContentIntent(pendingIntent)
+            .addAction(0, context.getString(R.string.install_update), pendingIntent)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, builder.build())
         }
     }
 }

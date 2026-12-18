@@ -1,6 +1,7 @@
 package com.tkno.apex.ui.page.settings.about
 
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,15 +31,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.os.ConfigurationCompat
 import com.tkno.apex.R
 import com.tkno.apex.theme.getAppTypography
 import com.tkno.apex.ui.icon.MenuBook
-import java.util.Locale
 
 private data class WhatsNewItem(
-    val textEn: String,
-    val textAr: String,
-    val textFr: String = "Comme toujours, nous avons inclus des améliorations de performances pour une meilleure expérience d'application. Merci d'avoir choisi Apex !",
+    @StringRes val textRes: Int,
     @DrawableRes val beforeImage: Int? = null,
     @DrawableRes val afterImage: Int? = null,
     @DrawableRes val singleImage: Int? = null,
@@ -47,41 +46,27 @@ private data class WhatsNewItem(
 @Composable
 fun WhatsNewDialog(
     onDismissRequest: () -> Unit,
-    versionName: String = "0.1.2-beta",
-    releaseDate: String = "November 10, 2026",
+    versionName: String = "0.2.0-beta",
+    releaseDate: String? = null,
     releasesUrl: String = "https://github.com/hamzabellouch/apex/releases",
 ) {
     val context = LocalContext.current
-    val currentLocale = remember(context) {
-        val config = context.resources.configuration
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
-            config.locales.get(0) ?: Locale.getDefault()
-        } else {
-            @Suppress("DEPRECATION")
-            config.locale ?: Locale.getDefault()
-        }
+    val isArabic = remember(context) {
+        ConfigurationCompat.getLocales(context.resources.configuration)
+            .get(0)
+            ?.language
+            ?.equals("ar", ignoreCase = true) == true
     }
-    val lang = currentLocale.language.lowercase(Locale.ROOT)
-    val isArabic = lang == "ar"
-    val isFrench = lang == "fr"
 
     val uriHandler = LocalUriHandler.current
 
     val formattedVersion = if (versionName.startsWith("v", ignoreCase = true)) versionName else "v$versionName"
-    val dateText = when {
-        isArabic -> "10 نوفمبر 2026"
-        isFrench -> "10 novembre 2026"
-        else -> releaseDate
-    }
+    val dateText = releaseDate ?: stringResource(R.string.whats_new_release_date)
     val titleText = stringResource(R.string.whats_new)
     val highlightsTitleText = stringResource(R.string.whats_new_highlights_title)
 
     val updateItems = listOf(
-        WhatsNewItem(
-            textEn = "As always, we've included improvements to performance for a better app experience. Thanks for choosing Apex!",
-            textAr = "كما هو الحال دائمًا، قمنا بتضمين تحسينات في الأداء لتجربة تطبيق أفضل. شكرًا لاختيارك Apex!",
-            textFr = "Comme toujours, nous avons inclus des améliorations de performances pour une meilleure expérience d'application. Merci d'avoir choisi Apex !"
-        )
+        WhatsNewItem(textRes = R.string.whats_new_item_performance)
     )
 
     Dialog(
@@ -102,211 +87,205 @@ fun WhatsNewDialog(
                         .heightIn(max = 640.dp)
                         .padding(vertical = 24.dp)
                 ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(20.dp)
-                ) {
-                    // Header: Title, version/date, and Close 'X' Button
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = titleText,
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "$dateText | $formattedVersion",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        IconButton(
-                            onClick = onDismissRequest,
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.cancel),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    // Scrollable Content
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState())
+                            .padding(20.dp)
                     ) {
-                        // Banner Image
-                        Image(
-                            painter = painterResource(id = R.drawable.whats_new_banner),
-                            contentDescription = "What's New Banner",
-                            contentScale = ContentScale.FillWidth,
+                        // Header: Title, version/date, and Close 'X' Button
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(1024f / 537f)
-                                .clip(RoundedCornerShape(16.dp))
-                        )
+                                .padding(bottom = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text(
+                                    text = titleText,
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "$dateText | $formattedVersion",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                            IconButton(
+                                onClick = onDismissRequest,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = stringResource(R.string.cancel),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
 
-                        // Section Title
-                        Text(
-                            text = highlightsTitleText,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        // Update items list
-                        updateItems.forEach { item ->
-                            Column(
+                        // Scrollable Content
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            // Banner Image
+                            Image(
+                                painter = painterResource(id = R.drawable.whats_new_banner),
+                                contentDescription = titleText,
+                                contentScale = ContentScale.FillWidth,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 5.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(top = 7.dp)
-                                            .size(6.dp)
-                                            .background(MaterialTheme.colorScheme.primary, CircleShape)
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(
-                                        text = when {
-                                            isArabic -> item.textAr
-                                            isFrench -> item.textFr
-                                            else -> item.textEn
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        lineHeight = 20.sp
-                                    )
-                                }
+                                    .aspectRatio(1024f / 537f)
+                                    .clip(RoundedCornerShape(16.dp))
+                            )
 
-                                if (item.beforeImage != null && item.afterImage != null) {
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            // Section Title
+                            Text(
+                                text = highlightsTitleText,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            // Update items list
+                            updateItems.forEach { item ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 5.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(top = 7.dp)
+                                                .size(6.dp)
+                                                .background(MaterialTheme.colorScheme.primary, CircleShape)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(
+                                            text = stringResource(item.textRes),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            lineHeight = 20.sp
+                                        )
+                                    }
+
+                                    if (item.beforeImage != null && item.afterImage != null) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Image(
+                                                painter = painterResource(id = item.beforeImage),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .aspectRatio(16f / 9f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                            )
+
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+
+                                            Image(
+                                                painter = painterResource(id = item.afterImage),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .aspectRatio(16f / 9f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                            )
+                                        }
+                                    } else if (item.singleImage != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 8.dp, bottom = 4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Image(
+                                                painter = painterResource(id = item.singleImage),
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxWidth(0.48f)
+                                                    .aspectRatio(16f / 9f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            // Bottom Action: Release Notes Capsule Button (Centered)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    modifier = Modifier.clip(CircleShape)
+                                ) {
                                     Row(
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
+                                            .height(36.dp)
+                                            .clickable(
+                                                role = Role.Button,
+                                                onClick = {
+                                                    try {
+                                                        uriHandler.openUri(releasesUrl)
+                                                    } catch (_: Exception) { }
+                                                }
+                                            )
+                                            .padding(horizontal = 16.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Image(
-                                            painter = painterResource(id = item.beforeImage),
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .aspectRatio(16f / 9f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                        )
-
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                            imageVector = MenuBook,
                                             contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
+                                            modifier = Modifier.size(18.dp),
                                             tint = MaterialTheme.colorScheme.primary
                                         )
-
-                                        Image(
-                                            painter = painterResource(id = item.afterImage),
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .aspectRatio(16f / 9f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                        )
-                                    }
-                                } else if (item.singleImage != null) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 8.dp, bottom = 4.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Image(
-                                            painter = painterResource(id = item.singleImage),
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .fillMaxWidth(0.48f)
-                                                .aspectRatio(16f / 9f)
-                                                .clip(RoundedCornerShape(10.dp))
+                                        Text(
+                                            text = stringResource(R.string.release_notes),
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
                                         )
                                     }
                                 }
                             }
+
+                            Spacer(modifier = Modifier.height(12.dp))
                         }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // Bottom Action: Release Notes Capsule Button (Centered)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                modifier = Modifier.clip(CircleShape)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .height(36.dp)
-                                        .clickable(
-                                            role = Role.Button,
-                                            onClick = {
-                                                try {
-                                                    uriHandler.openUri(releasesUrl)
-                                                } catch (_: Exception) { }
-                                            }
-                                        )
-                                        .padding(horizontal = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = MenuBook,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.release_notes),
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
                     }
                 }
             }
         }
     }
 }
-}
-
-

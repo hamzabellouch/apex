@@ -878,11 +878,12 @@ private fun WeeklyBarChartView(
 
     val maxHours = (maxDayMillis / (1000 * 60 * 60f)).coerceAtLeast(1f)
     val yMaxHours = when {
-        maxHours > 16f -> 24f
+        maxHours > 18f -> 24f
         maxHours > 12f -> 18f
-        maxHours > 8f -> 12f
-        maxHours > 4f -> 8f
-        else -> 4f
+        maxHours > 9f -> 12f
+        maxHours > 6f -> 9f
+        maxHours > 3f -> 6f
+        else -> 3f
     }
     val yAxisMaxMillis = (yMaxHours * 3600 * 1000).toLong()
 

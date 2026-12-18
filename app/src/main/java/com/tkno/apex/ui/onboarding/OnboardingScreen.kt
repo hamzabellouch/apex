@@ -92,6 +92,7 @@ fun OnboardingScreen(
             ) { page ->
                 when (page) {
                     0 -> WelcomePage(
+                        isActive = pagerState.currentPage == 0,
                         onBgText = onBgText,
                         subtitleText = subtitleText
                     )
@@ -100,6 +101,7 @@ fun OnboardingScreen(
                         subtitleText = subtitleText
                     )
                     2 -> LevelUpPage(
+                        isActive = pagerState.currentPage == 2,
                         onBgText = onBgText,
                         subtitleText = subtitleText
                     )
@@ -292,6 +294,7 @@ fun OnboardingScreen(
  */
 @Composable
 private fun WelcomePage(
+    isActive: Boolean,
     onBgText: Color,
     subtitleText: Color
 ) {
@@ -310,6 +313,7 @@ private fun WelcomePage(
             contentAlignment = Alignment.Center
         ) {
             WelcomeIllustration(
+                isActive = isActive,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -453,6 +457,7 @@ private fun FeaturesPage(
  */
 @Composable
 private fun LevelUpPage(
+    isActive: Boolean,
     onBgText: Color,
     subtitleText: Color
 ) {
@@ -472,6 +477,7 @@ private fun LevelUpPage(
             contentAlignment = Alignment.Center
         ) {
             LevelUpIllustration(
+                isActive = isActive,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(280.dp)

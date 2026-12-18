@@ -18,6 +18,8 @@ import android.os.Build
 import android.os.LocaleList
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,12 +33,9 @@ import androidx.core.os.LocaleListCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -61,6 +60,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SettingsApplications
 import androidx.compose.material.icons.rounded.ViewComfy
 import androidx.compose.material3.*
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.*
@@ -72,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -79,13 +80,16 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import com.tkno.apex.R
 import com.tkno.apex.ui.component.*
 import com.tkno.apex.ui.page.settings.BasePreferencePage
-import com.tkno.apex.ui.page.AppUpdater
 import com.tkno.apex.ui.page.settings.about.UpdatePage
 import com.tkno.apex.ui.page.settings.about.WhatsNewDialog
 import com.tkno.apex.ui.svg.drawablevectors.DynamicColorImageVectors
@@ -104,111 +108,37 @@ enum class MenuSubScreen {
 }
 
 @Composable
-fun MenuScreen(
-    onSubScreenStateChanged: (Boolean) -> Unit = {}
-) {
-    var currentSubScreen by rememberSaveable { mutableStateOf(MenuSubScreen.Main) }
-
-    LaunchedEffect(currentSubScreen) {
-        onSubScreenStateChanged(currentSubScreen != MenuSubScreen.Main)
-    }
-
-    BackHandler(enabled = currentSubScreen != MenuSubScreen.Main) {
-        when (currentSubScreen) {
-            MenuSubScreen.GeneralSettings -> currentSubScreen = MenuSubScreen.Settings
-            MenuSubScreen.CustomSpeedSettings -> currentSubScreen = MenuSubScreen.GeneralSettings
-            MenuSubScreen.Languages -> currentSubScreen = MenuSubScreen.LookAndFeel
-            MenuSubScreen.DarkTheme -> currentSubScreen = MenuSubScreen.LookAndFeel
-            MenuSubScreen.LookAndFeel -> currentSubScreen = MenuSubScreen.Settings
-            MenuSubScreen.InterfaceAndInteraction -> currentSubScreen = MenuSubScreen.Settings
-            MenuSubScreen.Credits -> currentSubScreen = MenuSubScreen.About
-            MenuSubScreen.Update -> currentSubScreen = MenuSubScreen.About
-            else -> currentSubScreen = MenuSubScreen.Main
-        }
-    }
-
-    AnimatedContent(
-        targetState = currentSubScreen,
-        transitionSpec = {
-            if (targetState != MenuSubScreen.Main) {
-                (fadeIn(animationSpec = tween(220)) + scaleIn(initialScale = 0.98f, animationSpec = tween(220))) togetherWith
-                        fadeOut(animationSpec = tween(180))
-            } else {
-                fadeIn(animationSpec = tween(200)) togetherWith
-                        fadeOut(animationSpec = tween(180))
-            }
-        },
-        label = "MenuSubScreenTransition"
-    ) { subScreen ->
-        when (subScreen) {
-            MenuSubScreen.Main -> MainMenuList(
-                modifier = Modifier.statusBarsPadding().navigationBarsPadding(),
-                onNavigateTo = { currentSubScreen = it }
-            )
-            MenuSubScreen.Settings -> SettingsPage(
-                onNavigateBack = { currentSubScreen = MenuSubScreen.Main },
-                onNavigateTo = { route ->
-                    when (route) {
-                        "general" -> currentSubScreen = MenuSubScreen.GeneralSettings
-                        "appearance" -> currentSubScreen = MenuSubScreen.LookAndFeel
-                        "interface_and_interaction" -> currentSubScreen = MenuSubScreen.InterfaceAndInteraction
-                    }
-                }
-            )
-            MenuSubScreen.GeneralSettings -> GeneralSettingsPage(
-                onNavigateBack = { currentSubScreen = MenuSubScreen.Settings },
-                onNavigateToCustomSpeed = { currentSubScreen = MenuSubScreen.CustomSpeedSettings }
-            )
-            MenuSubScreen.CustomSpeedSettings -> CustomSpeedSettingsPage(
-                onNavigateBack = { currentSubScreen = MenuSubScreen.GeneralSettings }
-            )
-            MenuSubScreen.LookAndFeel -> AppearancePreferences(
-                onNavigateBack = { currentSubScreen = MenuSubScreen.Settings },
-                onNavigateTo = { route ->
-                    when (route) {
-                        "languages" -> currentSubScreen = MenuSubScreen.Languages
-                        "dark_theme" -> currentSubScreen = MenuSubScreen.DarkTheme
-                    }
-                }
-            )
-            MenuSubScreen.DarkTheme -> DarkThemePreferences(
-                onNavigateBack = { currentSubScreen = MenuSubScreen.LookAndFeel }
-            )
-            MenuSubScreen.Languages -> LanguagesPage(
-                onNavigateBack = { currentSubScreen = MenuSubScreen.LookAndFeel }
-            )
-            MenuSubScreen.InterfaceAndInteraction -> InterfaceAndInteractionPreferences(
-                onNavigateBack = { currentSubScreen = MenuSubScreen.Settings }
-            )
-            MenuSubScreen.Sponsor -> SponsorsPage(
-                onNavigateBack = { currentSubScreen = MenuSubScreen.Main }
-            )
-            MenuSubScreen.Troubleshooting -> TroubleShootingPage(
-                onNavigateBack = { currentSubScreen = MenuSubScreen.Main }
-            )
-            MenuSubScreen.About -> AboutPage(
-                onNavigateBack = { currentSubScreen = MenuSubScreen.Main },
-                onNavigateToCreditsPage = { currentSubScreen = MenuSubScreen.Credits },
-                onNavigateToUpdatePage = { currentSubScreen = MenuSubScreen.Update }
-            )
-            MenuSubScreen.Credits -> CreditsPage(
-                onNavigateBack = { currentSubScreen = MenuSubScreen.About }
-            )
-            MenuSubScreen.Update -> UpdatePage(
-                onNavigateBack = { currentSubScreen = MenuSubScreen.About },
-                triggerUpdate = false
-            )
-        }
-    }
-}
-
-@Composable
 fun MainMenuList(
     currentSubScreen: SubScreen = SubScreen.None,
     onCloseDrawer: () -> Unit = {},
     modifier: Modifier = Modifier,
     onNavigateTo: (MenuSubScreen) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    var pendingMenuSub by remember { mutableStateOf<MenuSubScreen?>(null) }
+    var navigationJob by remember { mutableStateOf<Job?>(null) }
+
+    LaunchedEffect(currentSubScreen) {
+        if (currentSubScreen != SubScreen.None) {
+            pendingMenuSub = null
+        }
+    }
+
+    val navigateWithCapsule: (MenuSubScreen, Boolean) -> Unit = { target, isAlreadySelected ->
+        navigationJob?.cancel()
+        navigationJob = scope.launch {
+            try {
+                if (!isAlreadySelected) {
+                    pendingMenuSub = target
+                    delay(400) // Allow full capsule expansion animation to finish before navigating
+                }
+                onNavigateTo(target)
+            } finally {
+                pendingMenuSub = null
+            }
+        }
+    }
+
     Box(
         modifier = modifier.fillMaxSize()
     ) {
@@ -216,12 +146,12 @@ fun MainMenuList(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 18.dp),
+                    .padding(start = 4.dp, end = 4.dp, bottom = 18.dp),
                 horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -247,63 +177,178 @@ fun MainMenuList(
 
             Spacer(Modifier.height(4.dp))
 
-            val isSettingsSelected = currentSubScreen == SubScreen.Settings ||
-                currentSubScreen == SubScreen.GeneralSettings ||
-                currentSubScreen == SubScreen.CustomSpeedSettings ||
-                currentSubScreen == SubScreen.LookAndFeel ||
-                currentSubScreen == SubScreen.Languages ||
-                currentSubScreen == SubScreen.DarkTheme
+            val isSettingsSelected =
+                if (pendingMenuSub != null) pendingMenuSub == MenuSubScreen.Settings
+                else currentSubScreen == SubScreen.Settings ||
+                    currentSubScreen == SubScreen.GeneralSettings ||
+                    currentSubScreen == SubScreen.CustomSpeedSettings ||
+                    currentSubScreen == SubScreen.LookAndFeel ||
+                    currentSubScreen == SubScreen.InterfaceAndInteraction ||
+                    currentSubScreen == SubScreen.Languages ||
+                    currentSubScreen == SubScreen.DarkTheme
 
-            val isSponsorSelected = currentSubScreen == SubScreen.Sponsor
+            val isSponsorSelected =
+                if (pendingMenuSub != null) pendingMenuSub == MenuSubScreen.Sponsor
+                else currentSubScreen == SubScreen.Sponsor
 
-            val isTroubleshootingSelected = currentSubScreen == SubScreen.Troubleshooting
+            val isTroubleshootingSelected =
+                if (pendingMenuSub != null) pendingMenuSub == MenuSubScreen.Troubleshooting
+                else currentSubScreen == SubScreen.Troubleshooting
 
-            val isAboutSelected = currentSubScreen == SubScreen.About ||
-                currentSubScreen == SubScreen.Credits ||
-                currentSubScreen == SubScreen.Update
+            val isAboutSelected =
+                if (pendingMenuSub != null) pendingMenuSub == MenuSubScreen.About
+                else currentSubScreen == SubScreen.About ||
+                    currentSubScreen == SubScreen.Credits ||
+                    currentSubScreen == SubScreen.Update
 
-            val drawerItemColors = NavigationDrawerItemDefaults.colors(
-                unselectedContainerColor = Color.Transparent,
-                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                unselectedTextColor = MaterialTheme.colorScheme.onSurface,
-                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                selectedIconColor = MaterialTheme.colorScheme.primary,
-                selectedTextColor = MaterialTheme.colorScheme.onSurface
-            )
             ProvideTextStyle(MaterialTheme.typography.labelLarge) {
-                NavigationDrawerItem(
-                    label = { Text(stringResource(id = R.string.settings)) },
-                    icon = { Icon(if (isSettingsSelected) Icons.Default.Settings else Icons.Outlined.Settings, null) },
-                    onClick = { onNavigateTo(MenuSubScreen.Settings) },
-                    selected = isSettingsSelected,
-                    colors = drawerItemColors,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 3.dp)
-                )
-                NavigationDrawerItem(
-                    label = { Text(stringResource(id = R.string.sponsor)) },
-                    icon = { Icon(if (isSponsorSelected) Icons.Default.VolunteerActivism else Icons.Outlined.VolunteerActivism, null) },
-                    onClick = { onNavigateTo(MenuSubScreen.Sponsor) },
-                    selected = isSponsorSelected,
-                    colors = drawerItemColors,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 3.dp)
-                )
-                NavigationDrawerItem(
-                    label = { Text(stringResource(id = R.string.trouble_shooting)) },
-                    icon = { Icon(if (isTroubleshootingSelected) Icons.Default.BugReport else Icons.Outlined.BugReport, null) },
-                    onClick = { onNavigateTo(MenuSubScreen.Troubleshooting) },
-                    selected = isTroubleshootingSelected,
-                    colors = drawerItemColors,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 3.dp)
-                )
-                NavigationDrawerItem(
-                    label = { Text(stringResource(id = R.string.about)) },
-                    icon = { Icon(if (isAboutSelected) Icons.Default.Info else Icons.Outlined.Info, null) },
-                    onClick = { onNavigateTo(MenuSubScreen.About) },
-                    selected = isAboutSelected,
-                    colors = drawerItemColors,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 3.dp)
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    CapsuleNavigationDrawerItem(
+                        label = { Text(stringResource(id = R.string.settings)) },
+                        icon = {
+                            Icon(
+                                if (isSettingsSelected) Icons.Default.Settings else Icons.Outlined.Settings,
+                                null
+                            )
+                        },
+                        onClick = { navigateWithCapsule(MenuSubScreen.Settings, isSettingsSelected) },
+                        selected = isSettingsSelected,
+                    )
+                    CapsuleNavigationDrawerItem(
+                        label = { Text(stringResource(id = R.string.sponsor)) },
+                        icon = {
+                            Icon(
+                                if (isSponsorSelected) Icons.Default.VolunteerActivism
+                                else Icons.Outlined.VolunteerActivism,
+                                null
+                            )
+                        },
+                        onClick = { navigateWithCapsule(MenuSubScreen.Sponsor, isSponsorSelected) },
+                        selected = isSponsorSelected,
+                    )
+                    CapsuleNavigationDrawerItem(
+                        label = { Text(stringResource(id = R.string.trouble_shooting)) },
+                        icon = {
+                            Icon(
+                                if (isTroubleshootingSelected) Icons.Default.BugReport
+                                else Icons.Outlined.BugReport,
+                                null
+                            )
+                        },
+                        onClick = {
+                            navigateWithCapsule(MenuSubScreen.Troubleshooting, isTroubleshootingSelected)
+                        },
+                        selected = isTroubleshootingSelected,
+                    )
+                    CapsuleNavigationDrawerItem(
+                        label = { Text(stringResource(id = R.string.about)) },
+                        icon = {
+                            Icon(
+                                if (isAboutSelected) Icons.Default.Info else Icons.Outlined.Info,
+                                null
+                            )
+                        },
+                        onClick = { navigateWithCapsule(MenuSubScreen.About, isAboutSelected) },
+                        selected = isAboutSelected,
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun CapsuleNavigationDrawerItem(
+    label: @Composable () -> Unit,
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val expansionFraction by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "capsuleExpansion",
+    )
+    val capsuleColor by animateColorAsState(
+        targetValue =
+            if (selected) MaterialTheme.colorScheme.secondaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerHigh,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "capsuleColor",
+    )
+    val iconColor by animateColorAsState(
+        targetValue =
+            if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "iconColor",
+    )
+    val labelColor by animateColorAsState(
+        targetValue =
+            if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "labelColor",
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Layout(
+        content = {
+            Box(modifier = Modifier.clip(CircleShape).background(capsuleColor))
+            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                CompositionLocalProvider(LocalContentColor provides iconColor) { icon() }
+            }
+            Box(contentAlignment = Alignment.CenterStart) {
+                CompositionLocalProvider(LocalContentColor provides labelColor) { label() }
+            }
+        },
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .clip(CircleShape)
+                .semantics { this.selected = selected }
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Tab,
+                    onClick = onClick,
+                ),
+    ) { measurables, constraints ->
+        val totalWidth = constraints.maxWidth
+        val totalHeight = constraints.maxHeight
+        val startPadding = 16.dp.roundToPx()
+        val iconLabelGap = 12.dp.roundToPx()
+        val endCapsulePadding = 16.dp.roundToPx()
+        val endPadding = 24.dp.roundToPx()
+
+        val iconPlaceable = measurables[1].measure(Constraints())
+        val labelStartOffset = startPadding + iconPlaceable.width + iconLabelGap
+        val labelMaxWidth = (totalWidth - labelStartOffset - endPadding).coerceAtLeast(0)
+        val labelPlaceable = measurables[2].measure(Constraints(maxWidth = labelMaxWidth))
+
+        val unselectedStart = 0
+        val unselectedEnd =
+            (labelStartOffset + labelPlaceable.width + endCapsulePadding).coerceAtMost(totalWidth)
+
+        val capsuleStart = lerp(unselectedStart, 0, expansionFraction)
+        val capsuleEnd = lerp(unselectedEnd, totalWidth, expansionFraction)
+        val capsuleWidth = (capsuleEnd - capsuleStart).coerceAtLeast(0)
+
+        val capsulePlaceable =
+            measurables[0].measure(Constraints.fixed(width = capsuleWidth, height = totalHeight))
+
+        layout(totalWidth, totalHeight) {
+            capsulePlaceable.placeRelative(x = capsuleStart, y = 0)
+            iconPlaceable.placeRelative(
+                x = startPadding,
+                y = (totalHeight - iconPlaceable.height) / 2,
+            )
+            labelPlaceable.placeRelative(
+                x = labelStartOffset,
+                y = (totalHeight - labelPlaceable.height) / 2,
+            )
         }
     }
 }
@@ -363,6 +408,7 @@ fun GeneralSettingsPage(
     val initialCustomSpeed = remember(prefs) { prefs.getBoolean("custom_speed_enabled", false) }
     var isBoostMode by remember { mutableStateOf(initialBoost) }
     var isCustomSpeedEnabled by remember { mutableStateOf(if (initialBoost) false else initialCustomSpeed) }
+    var isOptimizeMode by remember { mutableStateOf(prefs.getBoolean("optimize_mode", false)) }
 
     LaunchedEffect(Unit) {
         if (initialBoost && initialCustomSpeed) {
@@ -375,7 +421,6 @@ fun GeneralSettingsPage(
 
     var cleaningMode by remember { mutableIntStateOf(prefs.getInt("cleaning_mode", 1)) }
     var isIgnoreTinyCache by remember { mutableStateOf(prefs.getBoolean("ignore_tiny_cache", false)) }
-    var isGestureFallbackEnabled by remember { mutableStateOf(prefs.getBoolean("gesture_fallback_enabled", false)) }
     var isHistoryEnabled by remember { mutableStateOf(prefs.getBoolean("history_enabled", true)) }
     var showCleaningModeDialog by remember { mutableStateOf(false) }
 
@@ -446,9 +491,21 @@ fun GeneralSettingsPage(
                 }
             )
 
+            PreferenceSwitch(
+                title = stringResource(id = R.string.optimize_mode_title),
+                description = stringResource(id = R.string.optimize_mode_desc),
+                icon = com.tkno.apex.ui.icon.Bolt,
+                isChecked = isOptimizeMode,
+                onClick = {
+                    val newValue = !isOptimizeMode
+                    isOptimizeMode = newValue
+                    prefs.edit().putBoolean("optimize_mode", newValue).apply()
+                }
+            )
+
             PreferenceGroupTitle(
                 title = stringResource(id = R.string.stop_process_title),
-                color = Color(0xFFE56B40)
+                color = Color(0xFFE56B40).applyOpacity(!isOptimizeMode)
             )
 
             val forceStopModeText = when (forceStopMode) {
@@ -461,10 +518,14 @@ fun GeneralSettingsPage(
                 title = stringResource(id = R.string.force_stop_mode_title),
                 description = forceStopModeText,
                 icon = Icons.Default.Block,
+                enabled = !isOptimizeMode,
                 onClick = { showForceStopModeDialog = true }
             )
 
-            PreferenceGroupTitle(title = stringResource(id = R.string.clean_process_title))
+            PreferenceGroupTitle(
+                title = stringResource(id = R.string.clean_process_title),
+                color = MaterialTheme.colorScheme.primary.applyOpacity(!isOptimizeMode)
+            )
 
             val cleaningModeText = when (cleaningMode) {
                 0 -> stringResource(id = R.string.cleaning_mode_manual)
@@ -476,6 +537,7 @@ fun GeneralSettingsPage(
                 title = stringResource(id = R.string.cleaning_mode_title),
                 description = cleaningModeText,
                 icon = Icons.Outlined.CleaningServices,
+                enabled = !isOptimizeMode,
                 onClick = { showCleaningModeDialog = true }
             )
 
@@ -488,18 +550,6 @@ fun GeneralSettingsPage(
                     val newValue = !isIgnoreTinyCache
                     isIgnoreTinyCache = newValue
                     prefs.edit().putBoolean("ignore_tiny_cache", newValue).apply()
-                }
-            )
-
-            PreferenceSwitch(
-                title = stringResource(id = R.string.gesture_fallback_title),
-                description = stringResource(id = R.string.gesture_fallback_desc),
-                icon = Icons.Outlined.TouchApp,
-                isChecked = isGestureFallbackEnabled,
-                onClick = {
-                    val newValue = !isGestureFallbackEnabled
-                    isGestureFallbackEnabled = newValue
-                    prefs.edit().putBoolean("gesture_fallback_enabled", newValue).apply()
                 }
             )
 
@@ -875,12 +925,6 @@ fun TimingSliderItem(
 }
 
 /* ---------------- AppearancePreferences ---------------- */
-
-fun getSavedLocaleDisplayName(context: android.content.Context): String {
-    val prefs = context.getSharedPreferences("apex_prefs", android.content.Context.MODE_PRIVATE)
-    val langTag = prefs.getString("app_language", "system") ?: "system"
-    return LanguageManager.getDisplayName(context, langTag)
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1489,6 +1533,7 @@ fun SponsorsPage(onNavigateBack: () -> Unit) {
                     navigationIcon = { BackButton { onNavigateBack() } },
                     scrollBehavior = scrollBehavior,
                     windowInsets = WindowInsets(0.dp),
+                    expandedHeight = TopAppBarDefaults.LargeAppBarExpandedHeight + 24.dp,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background,
                         scrolledContainerColor = MaterialTheme.colorScheme.background,
@@ -1498,113 +1543,111 @@ fun SponsorsPage(onNavigateBack: () -> Unit) {
             }
         },
         content = { values ->
-            LazyVerticalGrid(
-                modifier = Modifier.padding(horizontal = 12.dp),
-                columns = GridCells.Fixed(12),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = values,
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(values)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Surface(
-                        shape = CardDefaults.shape,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp).fillMaxWidth()) {
-                            Text(
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
+                        Text(
+                            modifier = Modifier
+                                .padding(bottom = 8.dp)
+                                .align(Alignment.CenterHorizontally),
+                            text = stringResource(id = R.string.msg_from_developer),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.developer_avatar),
+                                contentDescription = null,
                                 modifier = Modifier
-                                    .padding(bottom = 4.dp)
-                                    .align(Alignment.CenterHorizontally),
-                                text = stringResource(id = R.string.msg_from_developer),
-                                style = MaterialTheme.typography.labelLarge,
+                                    .size(48.dp)
+                                    .aspectRatio(1f, true)
+                                    .clip(CircleShape),
+                                contentScale = ContentScale.Crop,
                             )
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 12.dp),
-                                verticalAlignment = Alignment.Bottom,
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.developer_avatar),
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .aspectRatio(1f, true)
-                                        .clip(CircleShape),
-                                    contentScale = ContentScale.Crop,
+                            Column(modifier = Modifier.weight(1f)) {
+                                Conversation(
+                                    modifier = Modifier.padding(bottom = 12.dp),
+                                    text = stringResource(id = R.string.sponsor_msg),
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Conversation(
-                                        modifier = Modifier.padding(bottom = 12.dp),
-                                        text = stringResource(id = R.string.sponsor_msg),
-                                    )
-                                    Conversation(
-                                        modifier = Modifier,
-                                        text = stringResource(id = R.string.sponsor_msg2),
-                                    )
-                                }
+                                Conversation(
+                                    modifier = Modifier,
+                                    text = stringResource(id = R.string.sponsor_msg2),
+                                )
                             }
+                        }
 
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.End,
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.End,
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (isStarred) {
+                                        uriHandler.openUri("https://github.com/hamzabellouch/apex")
+                                    } else if (!isTransforming) {
+                                        isTransforming = true
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.sponsor_unavailable),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                        coroutineScope.launch {
+                                            delay(2000L)
+                                            isStarred = true
+                                            isTransforming = false
+                                        }
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = containerColor,
+                                    contentColor = contentColor,
+                                ),
+                                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                             ) {
-                                Button(
-                                    onClick = {
-                                        if (isStarred) {
-                                            uriHandler.openUri("https://github.com/hamzabellouch/apex")
-                                        } else if (!isTransforming) {
-                                            isTransforming = true
-                                            Toast.makeText(
-                                                context,
-                                                context.getString(R.string.sponsor_unavailable),
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                            coroutineScope.launch {
-                                                delay(2000L)
-                                                isStarred = true
-                                                isTransforming = false
-                                            }
-                                        }
+                                AnimatedContent(
+                                    targetState = isStarred,
+                                    transitionSpec = {
+                                        (fadeIn(animationSpec = tween(300)) +
+                                                slideInVertically(animationSpec = tween(300)) { height ->
+                                                    height
+                                                })
+                                            .togetherWith(
+                                                fadeOut(animationSpec = tween(300)) +
+                                                    slideOutVertically(animationSpec = tween(300)) { height ->
+                                                        -height
+                                                    }
+                                            )
                                     },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = containerColor,
-                                        contentColor = contentColor,
-                                    ),
-                                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                                ) {
-                                    AnimatedContent(
-                                        targetState = isStarred,
-                                        transitionSpec = {
-                                            (fadeIn(animationSpec = tween(300)) +
-                                                    slideInVertically(animationSpec = tween(300)) { height ->
-                                                        height
-                                                    })
-                                                .togetherWith(
-                                                    fadeOut(animationSpec = tween(300)) +
-                                                        slideOutVertically(animationSpec = tween(300)) { height ->
-                                                            -height
-                                                        }
-                                                )
-                                        },
-                                        label = "sponsorStarTransition",
-                                    ) { starred ->
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                modifier = Modifier
-                                                    .padding(end = 8.dp)
-                                                    .size(ButtonDefaults.IconSize),
-                                                imageVector = if (starred) Icons.Outlined.StarBorder else Icons.Outlined.VolunteerActivism,
-                                                contentDescription = null,
+                                    label = "sponsorStarTransition",
+                                ) { starred ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            modifier = Modifier
+                                                .padding(end = 8.dp)
+                                                .size(ButtonDefaults.IconSize),
+                                            imageVector = if (starred) Icons.Outlined.StarBorder else Icons.Outlined.VolunteerActivism,
+                                            contentDescription = null,
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                id = if (starred) R.string.star else R.string.sponsor
                                             )
-                                            Text(
-                                                text = stringResource(
-                                                    id = if (starred) R.string.star else R.string.sponsor
-                                                )
-                                            )
-                                        }
+                                        )
                                     }
                                 }
                             }
@@ -1743,13 +1786,26 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
     val telegramContainer = if (isDark) Color(0xFF0F2C3D) else Color(0xFFE8F5FA)
     val telegramContent = if (isDark) Color(0xFF52B6E9) else Color(0xFF24A1DE)
 
+    val githubContainer = if (isDark) Color(0xFF161B22) else Color(0xFFF0F2F5)
+    val githubContent = if (isDark) Color(0xFFF0F6FC) else Color(0xFF24292F)
+
+    val threadsContainer = if (isDark) Color(0xFF181818) else Color(0xFFF4F4F4)
+    val threadsContent = if (isDark) Color(0xFFFFFFFF) else Color(0xFF101010)
+
+    val githubIoContainer = if (isDark) Color(0xFF0A2628) else Color(0xFFE6F7F8)
+    val githubIoContent = if (isDark) Color(0xFF2DD4BF) else Color(0xFF0F766E)
+
+    val googleContainer = if (isDark) Color(0xFF10263E) else Color(0xFFE8F0FE)
+    val googleContent = if (isDark) Color(0xFF669DF6) else Color(0xFF1A73E8)
+    val cardTextColor = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+
     BasePreferencePage(
         title = stringResource(R.string.trouble_shooting),
         onBack = onNavigateBack,
     ) { padding ->
         LazyColumn(contentPadding = padding) {
             item {
-                val pagerState = rememberPagerState(initialPage = 0) { 11 }
+                val pagerState = rememberPagerState(initialPage = 0) { 15 }
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalPager(
                         state = pagerState,
@@ -1762,7 +1818,7 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                                 icon = Icons.Outlined.Email,
                                 containerColor = emailContainer,
                                 contentColor = emailContent,
-                                textColor = Color.White,
+                                textColor = cardTextColor,
                             ) { showContactDialog = true }
 
                             1 -> PreferencesHintCard(
@@ -1771,7 +1827,7 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                                 description = stringResource(id = R.string.whatsapp_desc),
                                 containerColor = whatsappContainer,
                                 contentColor = whatsappContent,
-                                textColor = Color.White,
+                                textColor = cardTextColor,
                             ) { uriHandler.openUri("https://whatsapp.com/channel/0029Vb7MArw0LKZMpjjqOk2P") }
 
                             2 -> PreferencesHintCard(
@@ -1780,7 +1836,7 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                                 description = stringResource(id = R.string.facebook_desc),
                                 containerColor = facebookContainer,
                                 contentColor = facebookContent,
-                                textColor = Color.White,
+                                textColor = cardTextColor,
                             ) { uriHandler.openUri("https://www.facebook.com/hamzabellouch0") }
 
                             3 -> PreferencesHintCard(
@@ -1789,7 +1845,7 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                                 description = stringResource(id = R.string.instagram_desc),
                                 containerColor = instagramContainer,
                                 contentColor = instagramContent,
-                                textColor = Color.White,
+                                textColor = cardTextColor,
                             ) { uriHandler.openUri("https://www.instagram.com/hamzabellouch0") }
 
                             4 -> PreferencesHintCard(
@@ -1798,7 +1854,7 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                                 description = stringResource(id = R.string.linkedin_desc),
                                 containerColor = linkedinContainer,
                                 contentColor = linkedinContent,
-                                textColor = Color.White,
+                                textColor = cardTextColor,
                             ) { uriHandler.openUri("https://www.linkedin.com/in/hamzabellouch") }
 
                             5 -> PreferencesHintCard(
@@ -1807,7 +1863,7 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                                 description = stringResource(id = R.string.x_desc),
                                 containerColor = xContainer,
                                 contentColor = xContent,
-                                textColor = Color.White,
+                                textColor = cardTextColor,
                             ) { uriHandler.openUri("https://x.com/hamzabellouch0") }
 
                             6 -> PreferencesHintCard(
@@ -1816,7 +1872,7 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                                 description = stringResource(id = R.string.youtube_desc),
                                 containerColor = youtubeContainer,
                                 contentColor = youtubeContent,
-                                textColor = Color.White,
+                                textColor = cardTextColor,
                             ) { uriHandler.openUri("https://www.youtube.com/@hamzabellouch") }
 
                             7 -> PreferencesHintCard(
@@ -1825,7 +1881,7 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                                 description = stringResource(id = R.string.tiktok_desc),
                                 containerColor = tiktokContainer,
                                 contentColor = tiktokContent,
-                                textColor = Color.White,
+                                textColor = cardTextColor,
                             ) { uriHandler.openUri("https://www.tiktok.com/@hamzabellouch0") }
 
                             8 -> PreferencesHintCard(
@@ -1834,7 +1890,7 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                                 description = stringResource(id = R.string.reddit_desc),
                                 containerColor = redditContainer,
                                 contentColor = redditContent,
-                                textColor = Color.White,
+                                textColor = cardTextColor,
                             ) { uriHandler.openUri("https://www.reddit.com") }
 
                             9 -> PreferencesHintCard(
@@ -1843,7 +1899,7 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                                 description = stringResource(id = R.string.bluesky_desc),
                                 containerColor = blueskyContainer,
                                 contentColor = blueskyContent,
-                                textColor = Color.White,
+                                textColor = cardTextColor,
                             ) { uriHandler.openUri("https://bsky.app/profile/hamzabellouch.bsky.social") }
 
                             10 -> PreferencesHintCard(
@@ -1852,34 +1908,74 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                                 description = stringResource(id = R.string.telegram_channel_desc),
                                 containerColor = telegramContainer,
                                 contentColor = telegramContent,
-                                textColor = Color.White,
+                                textColor = cardTextColor,
                             ) { uriHandler.openUri("https://t.me/hamzabellouch") }
+
+                            11 -> PreferencesHintCard(
+                                title = stringResource(id = R.string.github),
+                                icon = painterResource(id = R.drawable.ic_github),
+                                description = stringResource(id = R.string.github_desc),
+                                containerColor = githubContainer,
+                                contentColor = githubContent,
+                                textColor = cardTextColor,
+                            ) { uriHandler.openUri("https://github.com/hamzabellouch") }
+
+                            12 -> PreferencesHintCard(
+                                title = stringResource(id = R.string.threads),
+                                icon = painterResource(id = R.drawable.ic_threads),
+                                description = stringResource(id = R.string.threads_desc),
+                                containerColor = threadsContainer,
+                                contentColor = threadsContent,
+                                textColor = cardTextColor,
+                            ) { uriHandler.openUri("https://www.threads.com/hamzabellouch0") }
+
+                            13 -> PreferencesHintCard(
+                                title = stringResource(id = R.string.github_io),
+                                icon = painterResource(id = R.drawable.ic_globe),
+                                description = stringResource(id = R.string.github_io_desc),
+                                containerColor = githubIoContainer,
+                                contentColor = githubIoContent,
+                                textColor = cardTextColor,
+                            ) { uriHandler.openUri("https://hamzabellouch.github.io") }
+
+                            14 -> PreferencesHintCard(
+                                title = stringResource(id = R.string.google),
+                                icon = painterResource(id = R.drawable.ic_google),
+                                description = stringResource(id = R.string.google_desc),
+                                containerColor = googleContainer,
+                                contentColor = googleContent,
+                                textColor = cardTextColor,
+                            ) { uriHandler.openUri("https://profile.google/@hamzabellouch") }
                         }
                     }
                     Row(
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
                             .padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.Center,
                     ) {
-                        repeat(11) { pageIndex ->
-                            val isSelected = pagerState.currentPage == pageIndex
+                        repeat(15) { iteration ->
+                            val color = if (pagerState.currentPage == iteration) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
                             Box(
                                 modifier = Modifier
-                                    .size(if (isSelected) 8.dp else 6.dp)
+                                    .padding(2.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        if (isSelected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.outlineVariant
-                                    )
+                                    .background(color)
+                                    .size(8.dp)
                             )
                         }
                     }
                 }
             }
             item {
-                OutlinedCard(modifier = Modifier.padding(16.dp)) {
+                OutlinedCard(
+                    modifier = Modifier.padding(16.dp),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
                     PreferenceInfo(
                         modifier = Modifier,
                         text = stringResource(R.string.issue_tracker_hint),
@@ -2088,13 +2184,10 @@ fun AboutPage(
         mutableStateOf(System.currentTimeMillis() < whatsNewDismissedUntil)
     }
 
-    // Launch background update check
-    AppUpdater(isAutoUpdateEnabled = isAutoUpdateEnabled)
-
     val versionName = try {
-        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.1.2-beta"
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.2.0-beta"
     } catch (e: Exception) {
-        "0.1.2-beta"
+        "0.2.0-beta"
     }
     val info = "App version: $versionName\nPackage name: ${context.packageName}\nDevice: Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})"
     val uriHandler = LocalUriHandler.current
@@ -2180,6 +2273,7 @@ fun AboutPage(
                     },
                     scrollBehavior = scrollBehavior,
                     windowInsets = WindowInsets(0.dp),
+                    expandedHeight = TopAppBarDefaults.LargeAppBarExpandedHeight + 24.dp,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background,
                         scrolledContainerColor = MaterialTheme.colorScheme.background,
@@ -2313,6 +2407,7 @@ fun CreditsPage(onNavigateBack: () -> Unit) {
         listOf(
             Triple("ReadYou", "GPL-3.0 License", "https://github.com/Ashinch/ReadYou"),
             Triple("Android Jetpack", "Apache License, Version 2.0", "https://github.com/androidx/androidx"),
+            Triple("AndroidX DocumentFile", "Apache License, Version 2.0", "https://developer.android.com/reference/androidx/documentfile/provider/DocumentFile"),
             Triple("Kotlin", "Apache License, Version 2.0", "https://github.com/JetBrains/kotlin"),
             Triple("kotlinx.serialization", "Apache License, Version 2.0", "https://github.com/Kotlin/kotlinx.serialization"),
             Triple("OkHttp", "Apache License, Version 2.0", "https://github.com/square/okhttp"),

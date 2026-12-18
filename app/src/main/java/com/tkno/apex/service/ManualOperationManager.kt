@@ -6,11 +6,14 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.tkno.apex.util.AppStorageHelper
 
 object ManualOperationManager {
 
-    var isRunning = false
+    var isRunning by mutableStateOf(false)
         private set
 
     var currentMode = ServiceMode.FORCE_STOP
@@ -70,7 +73,7 @@ object ManualOperationManager {
                 }
             } else {
                 val liveCache = AppStorageHelper.getSingleAppCacheBytes(context, pkg)
-                if (liveCache <= 0L) {
+                if (liveCache == 0L) {
                     progressCallback?.invoke(currentAppIndex, packageList.size, pkg)
                     itemResultCallback?.invoke(pkg, true, ServiceMode.CLEAR_CACHE)
                     currentAppIndex++

@@ -238,7 +238,7 @@ class MainActivity : ComponentActivity() {
             ManualOperationManager.stop(this, returnToApp = false)
         }
         if (isFinishing) {
-            android.os.Process.killProcess(android.os.Process.myUid())
+            android.os.Process.killProcess(android.os.Process.myPid())
             kotlin.system.exitProcess(0)
         }
     }

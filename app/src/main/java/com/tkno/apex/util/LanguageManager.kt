@@ -102,9 +102,22 @@ object LanguageManager {
         }
     }
 
-    fun loadCustomLanguage(context: Context, code: String): CustomLanguage? {
+    private val VALID_CODE_REGEX = Regex("^[a-zA-Z0-9_+-]+$")
+
+    private fun resolveLanguageFile(context: Context, code: String): File? {
+        if (!VALID_CODE_REGEX.matches(code)) return null
         val dir = getLanguagesDir(context)
         val file = File(dir, "$code.json")
+        return try {
+            val dirCanonical = dir.canonicalPath + File.separator
+            if (file.canonicalPath.startsWith(dirCanonical)) file else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun loadCustomLanguage(context: Context, code: String): CustomLanguage? {
+        val file = resolveLanguageFile(context, code) ?: return null
         if (!file.exists()) return null
         return try {
             val json = JSONObject(file.readText(Charsets.UTF_8))
@@ -151,8 +164,7 @@ object LanguageManager {
                 }
             }
 
-            val dir = getLanguagesDir(context)
-            val file = File(dir, "$code.json")
+            val file = resolveLanguageFile(context, code) ?: return null
             file.writeText(jsonString, Charsets.UTF_8)
 
             CustomLanguage(
@@ -169,9 +181,8 @@ object LanguageManager {
     }
 
     fun deleteCustomLanguage(context: Context, code: String): Boolean {
-        val dir = getLanguagesDir(context)
-        val file = File(dir, "$code.json")
-        val deleted = if (file.exists()) file.delete() else false
+        val file = resolveLanguageFile(context, code)
+        val deleted = if (file != null && file.exists()) file.delete() else false
 
         // If active language was this deleted language, reset to system
         val prefs = context.getSharedPreferences("apex_prefs", Context.MODE_PRIVATE)
@@ -189,11 +200,12 @@ object LanguageManager {
             val request = Request.Builder()
                 .url(url)
                 .build()
-            val response = HttpClient.client.newCall(request).execute()
-            if (!response.isSuccessful) {
-                return@withContext Result.failure(Exception("HTTP error ${response.code}"))
+            val body = HttpClient.client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(Exception("HTTP error ${response.code}"))
+                }
+                response.body.string()
             }
-            val body = response.body.string()
             val root = JSONObject(body)
             val array = root.getJSONArray("languages")
             val resultList = mutableListOf<RemoteLanguageItem>()
@@ -234,11 +246,12 @@ object LanguageManager {
             val request = Request.Builder()
                 .url(url)
                 .build()
-            val response = HttpClient.client.newCall(request).execute()
-            if (!response.isSuccessful) {
-                return@withContext Result.failure(Exception("HTTP error ${response.code}"))
+            val body = HttpClient.client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(Exception("HTTP error ${response.code}"))
+                }
+                response.body.string()
             }
-            val body = response.body.string()
             val customLang = saveCustomLanguage(context, body)
                 ?: return@withContext Result.failure(Exception("Invalid language format"))
             Result.success(customLang)

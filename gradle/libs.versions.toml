@@ -1,11 +1,11 @@
 [versions]
-androidGradlePlugin = "9.5.1"
-androidxCore = "1.19.1"
-androidxLifecycle = "2.11.0"
-androidxActivity = "1.13.0"
-androidxComposeBom = "2026.09.00"
-kotlin = "2.4.21"
-kotlinxSerializationJson = "1.12.0"
+androidGradlePlugin = "9.5.3"
+androidxCore = "1.20.0"
+androidxLifecycle = "2.11.1"
+androidxActivity = "1.13.1"
+androidxComposeBom = "2026.12.00"
+kotlin = "2.5.0"
+kotlinxSerializationJson = "1.13.0"
 okhttp = "5.5.1"
 documentfile = "1.1.0"
 

@@ -1,6 +1,8 @@
 package com.tkno.apex.ui.main
 
+import com.tkno.apex.ui.icon.Bolt
 import com.tkno.apex.ui.icon.DataUsage
+import com.tkno.apex.ui.icon.InfoOutline
 
 import android.content.pm.PackageManager
 import android.widget.Toast
@@ -77,11 +79,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class MainTab {
-    Stop, Clean, Apps, Statistics, Menu
+    Stop, Clean, Optimize, Data, Apps, Statistics, Menu
 }
 
 enum class SubScreen {
-    None, Analyze, StopWhitelist, CleanWhitelist, CleanHistory, StopHistory,
+    None, Analyze, StopWhitelist, CleanWhitelist, CleanHistory, StopHistory, OptimizeHistory,
     Settings, GeneralSettings, CustomSpeedSettings, LookAndFeel, Languages, DarkTheme,
     InterfaceAndInteraction, Sponsor, Troubleshooting, About, Credits, Update
 }
@@ -102,15 +104,19 @@ fun MainScreen(
 
     val prefs = remember(context) { context.getSharedPreferences("apex_prefs", android.content.Context.MODE_PRIVATE) }
 
-    val isAutoUpdateEnabled = remember(prefs) {
-        prefs.getBoolean("auto_update_enabled", false)
+    AppUpdater()
+
+    var isOptimizeMode by remember {
+        mutableStateOf(prefs.getBoolean("optimize_mode", false))
     }
 
-    AppUpdater(isAutoUpdateEnabled = isAutoUpdateEnabled)
-
     val initialTab = remember(prefs) {
-        val isSwapped = prefs.getBoolean("tab_order_swapped", false)
-        if (isSwapped) MainTab.Clean else MainTab.Stop
+        if (prefs.getBoolean("optimize_mode", false)) {
+            MainTab.Optimize
+        } else {
+            val isSwapped = prefs.getBoolean("tab_order_swapped", false)
+            if (isSwapped) MainTab.Clean else MainTab.Stop
+        }
     }
 
     var currentTab by remember { mutableStateOf(initialTab) }
@@ -118,10 +124,6 @@ fun MainScreen(
     var isMenuSubScreenActive by remember { mutableStateOf(false) }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-
-    BackHandler(enabled = drawerState.isOpen) {
-        scope.launch { drawerState.close() }
-    }
 
     // System Back Button handler for SubScreens (Whitelist, Analyze, Settings, etc.)
     BackHandler(enabled = currentSubScreen != SubScreen.None) {
@@ -136,6 +138,11 @@ fun MainScreen(
             SubScreen.Update -> currentSubScreen = SubScreen.About
             else -> currentSubScreen = SubScreen.None
         }
+    }
+
+    // Registered after SubScreen BackHandler so closing an open drawer takes precedence
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
     }
 
     // Dynamic states for storage & RAM sizes
@@ -169,6 +176,8 @@ fun MainScreen(
                 animateNavIndicator = p.getBoolean("animate_taskbar_indicator", true)
             } else if (key == "history_enabled") {
                 isHistoryEnabled = p.getBoolean("history_enabled", true)
+            } else if (key == "optimize_mode") {
+                isOptimizeMode = p.getBoolean("optimize_mode", false)
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -183,6 +192,27 @@ fun MainScreen(
 
     val loadNavOrder = remember(prefs) {
         {
+            if (prefs.getBoolean("optimize_mode", false)) {
+                listOf(MainTab.Optimize, MainTab.Data, MainTab.Apps, MainTab.Statistics)
+            } else {
+                val isSwapped = prefs.getBoolean("tab_order_swapped", false)
+                if (isSwapped) {
+                    listOf(MainTab.Clean, MainTab.Stop, MainTab.Apps, MainTab.Statistics)
+                } else {
+                    listOf(MainTab.Stop, MainTab.Clean, MainTab.Apps, MainTab.Statistics)
+                }
+            }
+        }
+    }
+
+    val reorderableTabs = remember {
+        mutableStateListOf(*loadNavOrder().toTypedArray())
+    }
+
+    LaunchedEffect(isOptimizeMode) {
+        val expected = if (isOptimizeMode) {
+            listOf(MainTab.Optimize, MainTab.Data, MainTab.Apps, MainTab.Statistics)
+        } else {
             val isSwapped = prefs.getBoolean("tab_order_swapped", false)
             if (isSwapped) {
                 listOf(MainTab.Clean, MainTab.Stop, MainTab.Apps, MainTab.Statistics)
@@ -190,10 +220,13 @@ fun MainScreen(
                 listOf(MainTab.Stop, MainTab.Clean, MainTab.Apps, MainTab.Statistics)
             }
         }
-    }
-
-    val reorderableTabs = remember {
-        mutableStateListOf(*loadNavOrder().toTypedArray())
+        reorderableTabs.clear()
+        reorderableTabs.addAll(expected)
+        if (isOptimizeMode && (currentTab == MainTab.Stop || currentTab == MainTab.Clean)) {
+            currentTab = MainTab.Optimize
+        } else if (!isOptimizeMode && (currentTab == MainTab.Optimize || currentTab == MainTab.Data)) {
+            currentTab = expected.first()
+        }
     }
     var draggingIndex by remember { mutableStateOf<Int?>(null) }
     var currentDragOffset by remember { mutableStateOf(0f) }
@@ -262,6 +295,8 @@ fun MainScreen(
     var stoppedPackages by remember { mutableStateOf(setOf<String>()) }
     var cleanedPackages by remember { mutableStateOf(setOf<String>()) }
     var successfulPackages by remember { mutableStateOf(setOf<String>()) }
+    var optimizeSucceededStopPackages by remember { mutableStateOf(setOf<String>()) }
+    var optimizeSucceededCleanPackages by remember { mutableStateOf(setOf<String>()) }
 
     fun applySessionOverrides(apps: List<AppCacheInfo>): List<AppCacheInfo> {
         if (stoppedPackages.isEmpty() && cleanedPackages.isEmpty()) return apps
@@ -280,6 +315,20 @@ fun MainScreen(
     // ONLY apps that are active and NOT force-stopped and NOT in stop whitelist
     val activeRunningUserApps = remember(stoppableUserAppsOnly, stoppedPackages, stopWhitelist) {
         stoppableUserAppsOnly.filter { !it.isStopped && it.packageName !in stoppedPackages && it.packageName !in stopWhitelist }
+    }
+
+    // Union of apps needing Stop and/or Clean for Optimize mode
+    val optimizeStopTargetSet = remember(activeRunningUserApps) {
+        activeRunningUserApps
+            .filter { !AppStorageHelper.isProtectedFromStop(it.packageName) }
+            .map { it.packageName }
+            .toSet()
+    }
+    val optimizeCleanTargetSet = remember(appsWithCacheOnly) {
+        appsWithCacheOnly.map { it.packageName }.toSet()
+    }
+    val optimizeTargetPackages = remember(optimizeStopTargetSet, optimizeCleanTargetSet) {
+        (optimizeStopTargetSet + optimizeCleanTargetSet).toList()
     }
 
     // Operation cleaning progress states
@@ -301,6 +350,7 @@ fun MainScreen(
     var completedCleanedBytes by remember { mutableStateOf(0L) }
     var hasCompletedStopSession by remember { mutableStateOf(false) }
     var hasCompletedCleanSession by remember { mutableStateOf(false) }
+    var hasCompletedOptimizeSession by remember { mutableStateOf(false) }
 
     val isShowingPermissionScreen = !isUsageAccessGranted ||
             (showAccessibilityPromptDialog && !isAccessibilityEnabled) ||
@@ -309,12 +359,15 @@ fun MainScreen(
 
     val accentBlue = Color(0xFF48AFFF)
     val stopOrange = Color(0xFFFF6D00)
+    val optimizePurple = OptimizePurple
     val androidGreen = Color(0xFF3DDC84)
     val menuGray = MaterialTheme.colorScheme.onSurface
     val appBackground = MaterialTheme.colorScheme.background
 
-    fun setupOperationCallbacks(packages: List<String>) {
+    fun setupOperationCallbacks(packages: List<String>, mode: ServiceMode) {
         successfulPackages = emptySet()
+        optimizeSucceededStopPackages = emptySet()
+        optimizeSucceededCleanPackages = emptySet()
         val initialCacheMap = installedApps.associate { it.packageName to it.cacheBytes }
 
         val onProgress: (Int, Int, String) -> Unit = { index, total, packageName ->
@@ -333,13 +386,15 @@ fun MainScreen(
             cleaningProgress = if (totalCount > 0) ((index + 1).toFloat() / totalCount.toFloat()).coerceIn(0f, 1f) else 0f
         }
 
-        val onItemResult: (String, Boolean, ServiceMode) -> Unit = { packageName, success, mode ->
+        val onItemResult: (String, Boolean, ServiceMode) -> Unit = { packageName, success, itemMode ->
             if (success) {
                 successfulPackages = successfulPackages + packageName
-                if (mode == ServiceMode.FORCE_STOP) {
+                if (itemMode == ServiceMode.FORCE_STOP) {
                     stoppedPackages = stoppedPackages + packageName
+                    optimizeSucceededStopPackages = optimizeSucceededStopPackages + packageName
                 } else {
                     cleanedPackages = cleanedPackages + packageName
+                    optimizeSucceededCleanPackages = optimizeSucceededCleanPackages + packageName
                 }
                 installedApps = applySessionOverrides(installedApps)
                 totalCacheBytes = installedApps.sumOf { it.cacheBytes }
@@ -349,19 +404,35 @@ fun MainScreen(
         val onComplete: () -> Unit = {
             scope.launch(Dispatchers.Main) {
                 val targetSet = successfulPackages
+                val stoppedSetSnapshot = optimizeSucceededStopPackages
+                val cleanedSetSnapshot = optimizeSucceededCleanPackages
 
-                val finishedMode = if (ManualOperationManager.isRunning) ManualOperationManager.currentMode else CacheCleanerAccessibilityService.currentMode
-                if (finishedMode == ServiceMode.FORCE_STOP) {
-                    hasCompletedStopSession = true
-                } else {
-                    hasCompletedCleanSession = true
+                val finishedMode = mode
+                when (finishedMode) {
+                    ServiceMode.FORCE_STOP -> {
+                        hasCompletedStopSession = true
+                        completedActionType = "STOP"
+                        completedAppsCount = targetSet.size
+                        completedCleanedBytes = 0L
+                        currentTab = MainTab.Stop
+                    }
+                    ServiceMode.STOP_AND_CLEAN -> {
+                        hasCompletedOptimizeSession = true
+                        completedActionType = "OPTIMIZE"
+                        completedAppsCount = stoppedSetSnapshot.size
+                        completedCleanedBytes = cleanedSetSnapshot.sumOf { pkg -> initialCacheMap[pkg] ?: 0L }
+                        currentTab = MainTab.Optimize
+                    }
+                    ServiceMode.CLEAR_CACHE -> {
+                        hasCompletedCleanSession = true
+                        completedActionType = "CLEAN"
+                        completedAppsCount = targetSet.size
+                        completedCleanedBytes = targetSet.sumOf { pkg -> initialCacheMap[pkg] ?: 0L }
+                        currentTab = MainTab.Clean
+                    }
                 }
-                completedActionType = if (finishedMode == ServiceMode.FORCE_STOP) "STOP" else "CLEAN"
-                completedAppsCount = targetSet.size
-                completedCleanedBytes = targetSet.sumOf { pkg -> initialCacheMap[pkg] ?: 0L }
 
                 // INSTANT (0ms) Main Thread UI State Update
-                currentTab = if (finishedMode == ServiceMode.FORCE_STOP) MainTab.Stop else MainTab.Clean
                 installedApps = applySessionOverrides(installedApps)
                 totalCacheBytes = installedApps.sumOf { it.cacheBytes }
 
@@ -378,30 +449,37 @@ fun MainScreen(
                     if (isHistoryEnabled) {
                         val pm = context.packageManager
                         val now = System.currentTimeMillis()
-                        if (finishedMode == ServiceMode.FORCE_STOP) {
-                            val entries = targetSet.map { pkg ->
-                                val label = try {
-                                    val info = pm.getApplicationInfo(pkg, 0)
-                                    info.loadLabel(pm).toString()
-                                } catch (e: Exception) {
-                                    pkg
+                        if (finishedMode == ServiceMode.FORCE_STOP || finishedMode == ServiceMode.STOP_AND_CLEAN) {
+                            val stopTargets = if (finishedMode == ServiceMode.STOP_AND_CLEAN) stoppedSetSnapshot else targetSet
+                            if (stopTargets.isNotEmpty()) {
+                                val entries = stopTargets.map { pkg ->
+                                    val label = try {
+                                        val info = pm.getApplicationInfo(pkg, 0)
+                                        info.loadLabel(pm).toString()
+                                    } catch (e: Exception) {
+                                        pkg
+                                    }
+                                    com.tkno.apex.util.StopHistoryEntry(packageName = pkg, appName = label, timestamp = now)
                                 }
-                                com.tkno.apex.util.StopHistoryEntry(packageName = pkg, appName = label, timestamp = now)
+                                com.tkno.apex.util.HistoryManager.addStopRecords(context, entries)
                             }
-                            com.tkno.apex.util.HistoryManager.addStopRecords(context, entries)
-                        } else {
-                            val entries = targetSet.map { pkg ->
-                                val appInfo = installedApps.find { it.packageName == pkg }
-                                val label = appInfo?.name ?: try {
-                                    val info = pm.getApplicationInfo(pkg, 0)
-                                    info.loadLabel(pm).toString()
-                                } catch (e: Exception) {
-                                    pkg
+                        }
+                        if (finishedMode == ServiceMode.CLEAR_CACHE || finishedMode == ServiceMode.STOP_AND_CLEAN) {
+                            val cleanTargets = if (finishedMode == ServiceMode.STOP_AND_CLEAN) cleanedSetSnapshot else targetSet
+                            if (cleanTargets.isNotEmpty()) {
+                                val entries = cleanTargets.map { pkg ->
+                                    val appInfo = installedApps.find { it.packageName == pkg }
+                                    val label = appInfo?.name ?: try {
+                                        val info = pm.getApplicationInfo(pkg, 0)
+                                        info.loadLabel(pm).toString()
+                                    } catch (e: Exception) {
+                                        pkg
+                                    }
+                                    val bytes = initialCacheMap[pkg] ?: appInfo?.cacheBytes ?: 0L
+                                    com.tkno.apex.util.CleanHistoryEntry(packageName = pkg, appName = label, bytesCleared = bytes, timestamp = now)
                                 }
-                                val bytes = initialCacheMap[pkg] ?: appInfo?.cacheBytes ?: 0L
-                                com.tkno.apex.util.CleanHistoryEntry(packageName = pkg, appName = label, bytesCleared = bytes, timestamp = now)
+                                com.tkno.apex.util.HistoryManager.addCleanRecords(context, entries)
                             }
-                            com.tkno.apex.util.HistoryManager.addCleanRecords(context, entries)
                         }
                     }
 
@@ -429,19 +507,28 @@ fun MainScreen(
         ManualOperationManager.completionCallback = onComplete
     }
 
-    fun startAutoOperation(packages: List<String>, mode: ServiceMode) {
-        val effectivePackages = if (mode == ServiceMode.FORCE_STOP) {
-            packages.filter { !AppStorageHelper.isProtectedFromStop(it) }
-        } else {
-            packages
+    fun startAutoOperation(
+        packages: List<String>,
+        mode: ServiceMode,
+        stopPackages: Set<String> = emptySet(),
+        cleanPackages: Set<String> = emptySet()
+    ) {
+        val effectivePackages = when (mode) {
+            ServiceMode.FORCE_STOP -> packages.filter { !AppStorageHelper.isProtectedFromStop(it) }
+            ServiceMode.STOP_AND_CLEAN -> packages.filter { it in stopPackages || it in cleanPackages }
+            else -> packages
         }
         if (effectivePackages.isEmpty()) {
-            val toastRes = if (mode == ServiceMode.FORCE_STOP) R.string.toast_all_bg_apps_stopped else R.string.toast_all_cache_cleaned
+            val toastRes = when (mode) {
+                ServiceMode.FORCE_STOP -> R.string.toast_all_bg_apps_stopped
+                ServiceMode.STOP_AND_CLEAN -> R.string.toast_all_optimized
+                else -> R.string.toast_all_cache_cleaned
+            }
             Toast.makeText(context, context.getString(toastRes), Toast.LENGTH_SHORT).show()
             return
         }
         currentProcessingPackages = effectivePackages
-        if (mode == ServiceMode.CLEAR_CACHE) {
+        if (mode == ServiceMode.CLEAR_CACHE || mode == ServiceMode.STOP_AND_CLEAN) {
             completedCleanedBytes = filteredTotalCacheBytes
         }
         currentCleaningAppIndex = 1
@@ -456,9 +543,15 @@ fun MainScreen(
         }
         cleaningProgress = if (effectivePackages.isNotEmpty()) (1f / effectivePackages.size.toFloat()) else 0f
         showCleaningOverlay = true
-        setupOperationCallbacks(effectivePackages)
+        setupOperationCallbacks(effectivePackages, mode)
         onEnterPip()
-        CacheCleanerAccessibilityService.startCleaning(context, effectivePackages, mode = mode)
+        CacheCleanerAccessibilityService.startCleaning(
+            context = context,
+            packages = effectivePackages,
+            mode = mode,
+            stopPackages = stopPackages,
+            cleanPackages = cleanPackages
+        )
     }
 
     fun startManualOperation(packages: List<String>, mode: ServiceMode) {
@@ -488,7 +581,7 @@ fun MainScreen(
         }
         cleaningProgress = if (effectivePackages.isNotEmpty()) (1f / effectivePackages.size.toFloat()) else 0f
         showCleaningOverlay = true
-        setupOperationCallbacks(effectivePackages)
+        setupOperationCallbacks(effectivePackages, mode)
         onEnterPip()
         ManualOperationManager.start(context, effectivePackages, mode = mode)
     }
@@ -554,6 +647,30 @@ fun MainScreen(
             } else {
                 startAutoOperation(packages, ServiceMode.CLEAR_CACHE)
             }
+        }
+    }
+
+    fun handleStartOptimize() {
+        if (!isUsageAccessGranted) {
+            onRequestUsageAccess()
+            return
+        }
+
+        if (optimizeTargetPackages.isEmpty()) {
+            Toast.makeText(context, context.getString(R.string.toast_all_optimized), Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (!isAccessibilityEnabled) {
+            accessibilityPromptMode = ServiceMode.STOP_AND_CLEAN
+            showAccessibilityPromptDialog = true
+        } else {
+            startAutoOperation(
+                packages = optimizeTargetPackages,
+                mode = ServiceMode.STOP_AND_CLEAN,
+                stopPackages = optimizeStopTargetSet,
+                cleanPackages = optimizeCleanTargetSet
+            )
         }
     }
 
@@ -627,12 +744,16 @@ fun MainScreen(
     }
 
     if (isInPipMode) {
-        val isForceStopMode = if (ManualOperationManager.isRunning) {
-            ManualOperationManager.currentMode == ServiceMode.FORCE_STOP
+        val activeServiceMode = if (ManualOperationManager.isRunning) {
+            ManualOperationManager.currentMode
         } else {
-            CacheCleanerAccessibilityService.currentMode == ServiceMode.FORCE_STOP
+            CacheCleanerAccessibilityService.currentMode
         }
-        val pipAccentColor = if (isForceStopMode) stopOrange else accentBlue
+        val pipAccentColor = when (activeServiceMode) {
+            ServiceMode.STOP_AND_CLEAN -> optimizePurple
+            ServiceMode.FORCE_STOP -> stopOrange
+            ServiceMode.CLEAR_CACHE -> accentBlue
+        }
         val totalCount = currentProcessingPackages.size.coerceAtLeast(1)
         val displayIndex = currentCleaningAppIndex.coerceIn(1, totalCount)
 
@@ -641,7 +762,7 @@ fun MainScreen(
                 .fillMaxSize()
                 .background(Color(0xFF0E141D))
         ) {
-            // 1. Top Section: Cyan/Orange Progress Line
+            // 1. Top Section: Cyan/Orange/Purple Progress Line
             LinearProgressIndicator(
                 progress = { cleaningProgress },
                 modifier = Modifier
@@ -651,7 +772,7 @@ fun MainScreen(
                 trackColor = Color(0xFF1B2636)
             )
 
-            // 2. Middle Section: Body Container with Centered Title & Top-Right Close '✕' Button
+            // 2. Middle Section: Body Container with Centered Title
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -660,7 +781,8 @@ fun MainScreen(
             ) {
                 val titleText = when {
                     showOperationDoneScreen -> stringResource(R.string.done)
-                    isForceStopMode -> stringResource(R.string.pip_force_stopping)
+                    activeServiceMode == ServiceMode.STOP_AND_CLEAN -> stringResource(R.string.pip_optimizing)
+                    activeServiceMode == ServiceMode.FORCE_STOP -> stringResource(R.string.pip_force_stopping)
                     else -> stringResource(R.string.pip_cleaning_cache)
                 }
                 Text(
@@ -723,6 +845,7 @@ fun MainScreen(
                     onNavigateTo = { menuSub ->
                         scope.launch {
                             drawerState.close()
+                            delay(50)
                             currentSubScreen = when (menuSub) {
                                 MenuSubScreen.Settings -> SubScreen.Settings
                                 MenuSubScreen.Sponsor -> SubScreen.Sponsor
@@ -794,6 +917,8 @@ fun MainScreen(
                                         val activeTabColor = when (currentTab) {
                                             MainTab.Stop -> stopOrange
                                             MainTab.Clean -> accentBlue
+                                            MainTab.Optimize -> optimizePurple
+                                            MainTab.Data -> accentBlue
                                             MainTab.Apps -> androidGreen
                                             MainTab.Statistics -> Color(0xFFFF5252)
                                             else -> stopOrange
@@ -826,11 +951,13 @@ fun MainScreen(
                                             reorderableTabs.forEachIndexed { index, tab ->
                                                 val isSelected = currentTab == tab
                                                 val isDragging = draggingIndex == index
-                                                val canDrag = index < 2
+                                                val canDrag = !isOptimizeMode && index < 2
 
                                                 val (tabLabel, tabIcon, tabColor) = when (tab) {
                                                     MainTab.Stop -> Triple(stringResource(R.string.nav_stop), Icons.Default.Block, stopOrange)
                                                     MainTab.Clean -> Triple(stringResource(R.string.nav_clean), Icons.Default.CleaningServices, accentBlue)
+                                                    MainTab.Optimize -> Triple(stringResource(R.string.nav_optimize), Bolt, optimizePurple)
+                                                    MainTab.Data -> Triple(stringResource(R.string.nav_data), InfoOutline, accentBlue)
                                                     MainTab.Apps -> Triple(stringResource(R.string.nav_apps), Icons.Default.Android, androidGreen)
                                                     MainTab.Statistics -> Triple(stringResource(R.string.nav_statistics), DataUsage, Color(0xFFFF5252))
                                                     else -> Triple("", Icons.Default.Block, stopOrange)
@@ -971,6 +1098,8 @@ fun MainScreen(
                                                 color = when (currentTab) {
                                                     MainTab.Stop -> stopOrange
                                                     MainTab.Clean -> accentBlue
+                                                    MainTab.Optimize -> optimizePurple
+                                                    MainTab.Data -> accentBlue
                                                     MainTab.Apps -> androidGreen
                                                     MainTab.Statistics -> Color(0xFFFF5252)
                                                     MainTab.Menu -> accentBlue
@@ -991,11 +1120,13 @@ fun MainScreen(
                                             reorderableTabs.forEachIndexed { index, tab ->
                                                 val isSelected = currentTab == tab
                                                 val isDragging = draggingIndex == index
-                                                val canDrag = index < 2
+                                                val canDrag = !isOptimizeMode && index < 2
 
                                                 val (tabLabel, tabIcon, tabColor) = when (tab) {
                                                     MainTab.Stop -> Triple(stringResource(R.string.nav_stop), Icons.Default.Block, stopOrange)
                                                     MainTab.Clean -> Triple(stringResource(R.string.nav_clean), Icons.Default.CleaningServices, accentBlue)
+                                                    MainTab.Optimize -> Triple(stringResource(R.string.nav_optimize), Bolt, optimizePurple)
+                                                    MainTab.Data -> Triple(stringResource(R.string.nav_data), InfoOutline, accentBlue)
                                                     MainTab.Apps -> Triple(stringResource(R.string.nav_apps), Icons.Default.Android, androidGreen)
                                                     MainTab.Statistics -> Triple(stringResource(R.string.nav_statistics), DataUsage, Color(0xFFFF5252))
                                                     else -> Triple("", Icons.Default.Block, stopOrange)
@@ -1160,6 +1291,8 @@ fun MainScreen(
                                                 color = when (currentTab) {
                                                     MainTab.Stop -> stopOrange
                                                     MainTab.Clean -> accentBlue
+                                                    MainTab.Optimize -> optimizePurple
+                                                    MainTab.Data -> accentBlue
                                                     MainTab.Apps -> androidGreen
                                                     MainTab.Statistics -> Color(0xFFFF5252)
                                                     MainTab.Menu -> accentBlue
@@ -1246,6 +1379,12 @@ fun MainScreen(
                         SubScreen.StopHistory -> {
                             HistoryScreen(
                                 mode = HistoryMode.STOP,
+                                onBackClick = { currentSubScreen = SubScreen.None }
+                            )
+                        }
+                        SubScreen.OptimizeHistory -> {
+                            HistoryScreen(
+                                mode = HistoryMode.OPTIMIZE,
                                 onBackClick = { currentSubScreen = SubScreen.None }
                             )
                         }
@@ -1361,6 +1500,34 @@ fun MainScreen(
                                             onAnalyzeClick = { handleStartClean() }
                                         )
                                     }
+                                    MainTab.Optimize -> {
+                                        OptimizeScreen(
+                                            optimizeAppsCount = activeRunningUserApps.size,
+                                            runningAppsCount = activeRunningUserApps.size,
+                                            ramInfo = ramInfo,
+                                            totalStorageBytes = totalStorageBytes,
+                                            usedStorageBytes = usedStorageBytes,
+                                            totalCacheBytes = filteredTotalCacheBytes,
+                                            onOpenHistory = { currentSubScreen = SubScreen.OptimizeHistory },
+                                            onOpenDrawer = { scope.launch { drawerState.open() } },
+                                            showMenuButton = !hideMenuButton && reorderableTabs.firstOrNull() == MainTab.Optimize,
+                                            showInfoIcon = hasCompletedOptimizeSession && activeRunningUserApps.isNotEmpty(),
+                                            isHistoryEnabled = isHistoryEnabled
+                                        )
+                                    }
+                                    MainTab.Data -> {
+                                        DataScreen(
+                                            runningApps = activeRunningUserApps,
+                                            ramInfo = ramInfo,
+                                            totalStorageBytes = totalStorageBytes,
+                                            usedStorageBytes = usedStorageBytes,
+                                            totalCacheBytes = filteredTotalCacheBytes,
+                                            onOpenStopWhitelist = { currentSubScreen = SubScreen.StopWhitelist },
+                                            onOpenCleanWhitelist = { currentSubScreen = SubScreen.CleanWhitelist },
+                                            onOpenDrawer = { scope.launch { drawerState.open() } },
+                                            showMenuButton = false
+                                        )
+                                    }
                                     MainTab.Apps -> {
                                         AppsScreen(
                                             installedApps = installedApps,
@@ -1383,19 +1550,31 @@ fun MainScreen(
                 }
             }
 
-            // Fixed Bottom-Right Action Button for Stop and Clean tabs (remains stationary during tab transitions)
-            if (currentSubScreen == SubScreen.None && !isShowingPermissionScreen && (currentTab == MainTab.Stop || currentTab == MainTab.Clean)) {
-                val isStopTab = currentTab == MainTab.Stop
-                val buttonIconColor = if (isStopTab) stopOrange else accentBlue
+            // Fixed Bottom-Right Action Button for Stop, Clean, and Optimize tabs (remains stationary during tab transitions)
+            if (currentSubScreen == SubScreen.None && !isShowingPermissionScreen && (currentTab == MainTab.Stop || currentTab == MainTab.Clean || currentTab == MainTab.Optimize)) {
+                val buttonIconColor = when (currentTab) {
+                    MainTab.Optimize -> optimizePurple
+                    MainTab.Stop -> stopOrange
+                    else -> accentBlue
+                }
                 val buttonBgColor = buttonIconColor.copy(alpha = 0.2f)
-                val buttonIcon = if (isStopTab) Icons.Default.Block else Icons.Default.CleaningServices
-                val buttonIconDesc = stringResource(id = if (isStopTab) R.string.stop_button_icon_desc else R.string.clean_button_icon_desc)
-                val buttonText = stringResource(id = if (isStopTab) R.string.stop_start_button else R.string.clean_start_button)
+                val buttonIcon = when (currentTab) {
+                    MainTab.Optimize -> Bolt
+                    MainTab.Stop -> Icons.Default.Block
+                    else -> Icons.Default.CleaningServices
+                }
+                val buttonIconDesc = stringResource(
+                    id = when (currentTab) {
+                        MainTab.Optimize -> R.string.optimize_button_icon_desc
+                        MainTab.Stop -> R.string.stop_button_icon_desc
+                        else -> R.string.clean_button_icon_desc
+                    }
+                )
                 val onButtonClick = {
-                    if (isStopTab) {
-                        handleStartStop()
-                    } else {
-                        handleStartClean()
+                    when (currentTab) {
+                        MainTab.Optimize -> handleStartOptimize()
+                        MainTab.Stop -> handleStartStop()
+                        else -> handleStartClean()
                     }
                 }
 
@@ -1422,10 +1601,11 @@ fun MainScreen(
             // Accessibility Service Permission Screen
             if (showAccessibilityPromptDialog && !isAccessibilityEnabled) {
                 AccessibilityPermissionScreen(
-                    descriptionResId = if (accessibilityPromptMode == ServiceMode.FORCE_STOP)
-                        R.string.accessibility_permission_desc1_stop
-                    else
-                        R.string.accessibility_permission_desc1,
+                    descriptionResId = when (accessibilityPromptMode) {
+                        ServiceMode.STOP_AND_CLEAN -> R.string.accessibility_permission_desc1_optimize
+                        ServiceMode.FORCE_STOP -> R.string.accessibility_permission_desc1_stop
+                        else -> R.string.accessibility_permission_desc1
+                    },
                     onContinueClick = {
                         showAccessibilityPromptDialog = false
                         onRequestAccessibility()

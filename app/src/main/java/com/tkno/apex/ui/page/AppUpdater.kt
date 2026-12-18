@@ -1,88 +1,116 @@
 package com.tkno.apex.ui.page
 
-import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tkno.apex.util.PreferenceUtil
 import com.tkno.apex.util.UpdateNotificationHelper
 import com.tkno.apex.util.UpdateUtil
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
-/**
- * دالة Composable يتم وضعها في الشاشة الرئيسية (MainScreen)
- * تفحص وجود تحديث عند تشغيل التطبيق في الخلفية كل يومين (48 ساعة)
- * وتحمله تلقائياً إذا كان الخيار مفعلاً، أو ترسل إشعاراً إذا كان زر الجرس مفعلاً.
- */
 @Composable
-fun AppUpdater(isAutoUpdateEnabled: Boolean) {
+fun AppUpdater() {
     val context = LocalContext.current
+    var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var release by remember { mutableStateOf(UpdateUtil.Release()) }
+    val activeUpdateState by UpdateUtil.activeUpdateState.collectAsStateWithLifecycle()
 
-    val prefs = remember { context.getSharedPreferences("apex_prefs", Context.MODE_PRIVATE) }
-    val isBellEnabled = prefs.getBoolean("update_bell_enabled", true)
-    val updateChannel = prefs.getInt("update_channel", 1) // 1: Beta, 0: Stable
-    val includePrerelease = updateChannel == 1
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START) {
+                scope.launch(Dispatchers.IO) {
+                    runCatching { UpdateUtil.deleteOutdatedApk(context) }
+                }
+                if (
+                    !PreferenceUtil.isNetworkAvailableForDownload(context) ||
+                        (!PreferenceUtil.isAutoUpdateEnabled(context) &&
+                            !PreferenceUtil.isUpdateBellEnabled(context))
+                ) {
+                    return@LifecycleEventObserver
+                }
 
-    LaunchedEffect(isAutoUpdateEnabled, isBellEnabled, updateChannel) {
-        if (!isAutoUpdateEnabled && !isBellEnabled) return@LaunchedEffect
+                if (!PreferenceUtil.isAppUpdateCheckDue(context)) {
+                    return@LifecycleEventObserver
+                }
 
-        val lastCheckTime = prefs.getLong("app_last_update_check_time", 0L)
-        val currentTime = System.currentTimeMillis()
-        val twoDaysMillis = 2 * 86_400_000L // 48 hours
-
-        if (currentTime < lastCheckTime + twoDaysMillis) {
-            return@LaunchedEffect
-        }
-
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val foundRelease = UpdateUtil.checkForUpdate(context, includePrerelease = includePrerelease)
-                // Record the check time since check was completed
-                prefs.edit().putLong("app_last_update_check_time", currentTime).apply()
-
-                if (foundRelease != null) {
-                    val releaseTag = foundRelease.tagName ?: foundRelease.name ?: ""
-                    val lastDownloadedTag = prefs.getString("last_downloaded_update_tag", null)
-
-                    if (isAutoUpdateEnabled) {
-                        // تجنب إعادة التحميل إذا تم تحميل نفس الإصدار مسبقاً
-                        if (releaseTag.isNotEmpty() && releaseTag == lastDownloadedTag) {
-                            return@runCatching
-                        }
-
-                        UpdateNotificationHelper.createNotificationChannel(context)
-                        var lastNotifiedPercent = -1
-
-                        UpdateUtil.downloadApk(context, foundRelease).collect { status ->
-                            when (status) {
-                                is UpdateUtil.DownloadStatus.Progress -> {
-                                    if (status.percent - lastNotifiedPercent >= 5 || status.percent == 0 || status.percent == 100) {
-                                        lastNotifiedPercent = status.percent
-                                        UpdateNotificationHelper.showDownloadProgressNotification(
-                                            context,
-                                            foundRelease,
-                                            status.percent
-                                        )
+                scope.launch(Dispatchers.IO) {
+                    runCatching {
+                        val updateResult = UpdateUtil.checkForUpdate(context)
+                        PreferenceUtil.recordAppUpdateCheckTime(context)
+                        updateResult?.let {
+                            release = it
+                            if (PreferenceUtil.isAutoUpdateEnabled(context)) {
+                                UpdateUtil.downloadApk(context = context, release = it)
+                                    .collect { downloadStatus ->
+                                        when (downloadStatus) {
+                                            is UpdateUtil.DownloadStatus.Progress -> {
+                                                UpdateNotificationHelper
+                                                    .showUpdateDownloadProgressNotification(
+                                                        context = context,
+                                                        progress = downloadStatus.percent,
+                                                        releaseName = (it.name ?: it.tagName).toString(),
+                                                    )
+                                            }
+                                            is UpdateUtil.DownloadStatus.Finished -> {
+                                                UpdateNotificationHelper.showUpdateReadyNotification(
+                                                    context = context,
+                                                    releaseName = (it.name ?: it.tagName).toString(),
+                                                    apkPath = downloadStatus.file.absolutePath,
+                                                )
+                                            }
+                                            else -> {}
+                                        }
                                     }
-                                }
-                                is UpdateUtil.DownloadStatus.Finished -> {
-                                    if (releaseTag.isNotEmpty()) {
-                                        prefs.edit().putString("last_downloaded_update_tag", releaseTag).apply()
-                                    }
-                                    UpdateNotificationHelper.showDownloadCompletedNotification(
-                                        context,
-                                        foundRelease
-                                    )
-                                }
-                                else -> {}
+                            } else if (PreferenceUtil.isUpdateBellEnabled(context)) {
+                                UpdateNotificationHelper.showUpdateNotification(
+                                    context = context,
+                                    releaseName = (it.name ?: it.tagName).toString(),
+                                )
+                            } else {
+                                showUpdateDialog = true
                             }
                         }
-                    } else if (isBellEnabled) {
-                        UpdateNotificationHelper.showUpdateAvailableNotification(context, foundRelease)
-                    }
+                    }.onFailure { it.printStackTrace() }
                 }
-            }.onFailure { it.printStackTrace() }
+            }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    if (showUpdateDialog) {
+        val releaseKey = remember(release) { UpdateUtil.getReleaseKey(release) }
+        LaunchedEffect(release) { UpdateUtil.refreshUpdateState(release) }
+        val dialogDownloadStatus =
+            if (activeUpdateState.releaseKey == releaseKey) activeUpdateState.status
+            else UpdateUtil.DownloadStatus.NotYet
+
+        UpdateDialogImpl(
+            onDismissRequest = { showUpdateDialog = false },
+            title = (release.name ?: release.tagName).toString(),
+            onConfirmUpdate = {
+                UpdateUtil.startUpdateDownload(context = context, release = release)
+            },
+            releaseNote = release.body ?: "",
+            downloadStatus = dialogDownloadStatus,
+            releaseUrl =
+                release.htmlUrl
+                    ?: "https://github.com/hamzabellouch/apex/releases/tag/${release.tagName ?: release.name}",
+            customDir = UpdateUtil.getEffectiveUpdateDirectory(context).absolutePath,
+        )
     }
 }

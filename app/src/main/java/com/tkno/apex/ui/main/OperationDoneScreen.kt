@@ -21,7 +21,7 @@ import com.tkno.apex.util.AppStorageHelper
 
 @Composable
 fun OperationDoneScreen(
-    actionType: String, // "STOP" or "CLEAN"
+    actionType: String, // "STOP", "CLEAN", or "OPTIMIZE"
     completedAppsCount: Int,
     cleanedCacheBytes: Long = 0L,
     onDoneClick: () -> Unit,
@@ -29,16 +29,30 @@ fun OperationDoneScreen(
 ) {
     val darkBg = MaterialTheme.colorScheme.background
     val isStop = actionType == "STOP"
+    val isOptimize = actionType == "OPTIMIZE"
     val accentBlue = Color(0xFF48AFFF)
     val circleBlue = Color(0xFF64B5F6)
     val stopOrange = Color(0xFFFF6D00)
+    val optimizePurple = OptimizePurple
 
-    val primaryColor = if (isStop) stopOrange else accentBlue
-    val circleColor = if (isStop) stopOrange else circleBlue
+    val primaryColor = when {
+        isOptimize -> optimizePurple
+        isStop -> stopOrange
+        else -> accentBlue
+    }
+    val circleColor = when {
+        isOptimize -> optimizePurple
+        isStop -> stopOrange
+        else -> circleBlue
+    }
 
     val countText = if (completedAppsCount == 1) stringResource(R.string.done_count_apps_singular) else stringResource(R.string.done_count_apps_plural, completedAppsCount)
     val cleanedText = AppStorageHelper.formatSize(cleanedCacheBytes)
-    val subtitle = if (actionType == "STOP") stringResource(R.string.done_stopped_subtitle, countText) else stringResource(R.string.done_cleaned_subtitle, cleanedText)
+    val subtitle = when {
+        isOptimize -> stringResource(R.string.done_optimized_subtitle, countText, cleanedText)
+        isStop -> stringResource(R.string.done_stopped_subtitle, countText)
+        else -> stringResource(R.string.done_cleaned_subtitle, cleanedText)
+    }
 
     Box(
         modifier = modifier

@@ -6,13 +6,17 @@ plugins {
 
 android {
     namespace = "com.tkno.apex"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
     defaultConfig {
         applicationId = "com.tkno.apex"
         minSdk = 24 // Supports Android 7.0 (API 24), Android 8.0 (API 26/Oreo), Android 9 through Android 15+
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.1.2-beta"
+        versionCode = 12
+        versionName = "0.2.0-beta"
 
         ndk {
             abiFilters += setOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64")
@@ -27,8 +31,8 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
     buildFeatures {
       compose = true
@@ -53,13 +57,13 @@ android {
 androidComponents {
     onVariants { variant ->
         variant.outputs.forEach { output ->
-            output.outputFileName.set("Apex-v0.1.2-beta-${variant.name}.apk")
+            output.outputFileName.set("Apex-v0.2.0-beta-${variant.name}.apk")
         }
     }
 }
 
 kotlin {
-    jvmToolchain(17)
+    jvmToolchain(21)
 }
 
 dependencies {

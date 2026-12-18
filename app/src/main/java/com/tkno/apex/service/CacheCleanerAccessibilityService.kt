@@ -1,10 +1,8 @@
 package com.tkno.apex.service
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
-import android.graphics.Path
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -17,7 +15,8 @@ import com.tkno.apex.util.AppStorageHelper
 
 enum class ServiceMode {
     CLEAR_CACHE,
-    FORCE_STOP
+    FORCE_STOP,
+    STOP_AND_CLEAN
 }
 
 class CacheCleanerAccessibilityService : AccessibilityService() {
@@ -35,6 +34,7 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
     private var hasClickedConfirmClearCache = false
     private var hasClickedForceStop = false
     private var hasClickedConfirmForceStop = false
+    private var hasFinishedStopPhase = false
     private var scrollCountForStorage = 0
     private var scrollCountForClearCache = 0
     private var isStepInProgress = false
@@ -62,7 +62,7 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
         super.onTaskRemoved(rootIntent)
         stopCleaning()
         AppStorageHelper.clearAllMemoryCaches()
-        android.os.Process.killProcess(android.os.Process.myUid())
+        android.os.Process.killProcess(android.os.Process.myPid())
         kotlin.system.exitProcess(0)
     }
 
@@ -164,10 +164,15 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
             }
         }
 
+    private fun isStopPhaseActive(): Boolean {
+        return currentMode == ServiceMode.FORCE_STOP ||
+               (currentMode == ServiceMode.STOP_AND_CLEAN && !hasFinishedStopPhase)
+    }
+
     private fun getScanDelay(): Long {
         if (isCustomSpeedEnabled) {
             val prefs = try { getSharedPreferences("apex_prefs", Context.MODE_PRIVATE) } catch (e: Exception) { null }
-            val key = if (currentMode == ServiceMode.FORCE_STOP) "stop_scan_delay" else "clean_scan_delay"
+            val key = if (isStopPhaseActive()) "stop_scan_delay" else "clean_scan_delay"
             return prefs?.getLong(key, 140L) ?: 140L
         }
         return if (isBoostMode) 70L else 140L
@@ -176,7 +181,7 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
     private fun getPageWait(): Long {
         if (isCustomSpeedEnabled) {
             val prefs = try { getSharedPreferences("apex_prefs", Context.MODE_PRIVATE) } catch (e: Exception) { null }
-            val key = if (currentMode == ServiceMode.FORCE_STOP) "stop_page_wait" else "clean_page_wait"
+            val key = if (isStopPhaseActive()) "stop_page_wait" else "clean_page_wait"
             return prefs?.getLong(key, 450L) ?: 450L
         }
         return if (isBoostMode) 280L else 450L
@@ -193,7 +198,7 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
     private fun getNextAppDelay(baseDelayMs: Long): Long {
         if (isCustomSpeedEnabled) {
             val prefs = try { getSharedPreferences("apex_prefs", Context.MODE_PRIVATE) } catch (e: Exception) { null }
-            val key = if (currentMode == ServiceMode.FORCE_STOP) "stop_next_delay" else "clean_next_delay"
+            val key = if (isStopPhaseActive()) "stop_next_delay" else "clean_next_delay"
             return prefs?.getLong(key, baseDelayMs) ?: baseDelayMs
         }
         return if (isBoostMode) baseDelayMs else (baseDelayMs * 2).coerceAtLeast(260L)
@@ -265,6 +270,12 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
 
         if (currentMode == ServiceMode.FORCE_STOP) {
             handleForceStopEvent(rootNode)
+        } else if (currentMode == ServiceMode.STOP_AND_CLEAN) {
+            if (!hasFinishedStopPhase) {
+                handleForceStopEvent(rootNode)
+            } else {
+                handleClearCacheEvent(rootNode)
+            }
         } else {
             handleClearCacheEvent(rootNode)
         }
@@ -491,8 +502,7 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
                 val clicked = performClick(confirmNode)
                 if (clicked) {
                     hasClickedConfirmForceStop = true
-                    itemResultCallback?.invoke(currentPkg, true, ServiceMode.FORCE_STOP)
-                    scheduleNextApp(120)
+                    onForceStopPhaseDone(currentPkg, true)
                     return
                 } else {
                     isStepInProgress = false
@@ -527,8 +537,7 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
 
                     hasClickedForceStop = true
                     hasClickedConfirmForceStop = true
-                    itemResultCallback?.invoke(currentPkg, false, ServiceMode.FORCE_STOP)
-                    scheduleNextApp(100)
+                    onForceStopPhaseDone(currentPkg, false)
                     return
                 }
 
@@ -548,16 +557,41 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun onForceStopPhaseDone(currentPkg: String, success: Boolean) {
+        itemResultCallback?.invoke(currentPkg, success, ServiceMode.FORCE_STOP)
+        if (currentMode == ServiceMode.STOP_AND_CLEAN) {
+            val needClean = currentPkg in optimizeCleanSet &&
+                AppStorageHelper.getSingleAppCacheBytes(this, currentPkg) > 0L
+            if (needClean) {
+                hasFinishedStopPhase = true
+                hasClickedStorage = false
+                hasClickedClearData = false
+                hasClickedClearCache = false
+                hasClickedConfirmClearCache = false
+                scrollCountForStorage = 0
+                scrollCountForClearCache = 0
+                pageOpenedTime = System.currentTimeMillis()
+                startWatchdog()
+                val pause = getStepPause()
+                mainHandler.postDelayed({ isStepInProgress = false }, pause)
+                return
+            }
+        }
+        scheduleNextApp(if (success) 120 else 100)
+    }
+
     private fun performScrollDown(rootNode: AccessibilityNodeInfo): Boolean {
-        // SCROLLING IS STRICTLY RESERVED ONLY FOR CLEAR_CACHE MODE
-        if (currentMode != ServiceMode.CLEAR_CACHE) return false
+        // SCROLLING IS STRICTLY RESERVED ONLY FOR CLEAR_CACHE PHASE
+        val allowScroll = currentMode == ServiceMode.CLEAR_CACHE ||
+            (currentMode == ServiceMode.STOP_AND_CLEAN && hasFinishedStopPhase)
+        if (!allowScroll) return false
 
         // 1. First, search for any scrollable container and perform native Accessibility scroll
         val scrollableNode = findScrollableNode(rootNode)
         if (scrollableNode != null) {
             try {
                 var scrolled = scrollableNode.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                if (!scrolled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                if (!scrolled) {
                     scrolled = scrollableNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id)
                 }
                 if (scrolled) return true
@@ -576,7 +610,7 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
                         val winScrollable = findScrollableNode(winRoot)
                         if (winScrollable != null) {
                             var scrolled = winScrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                            if (!scrolled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            if (!scrolled) {
                                 scrolled = winScrollable.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id)
                             }
                             if (scrolled) return true
@@ -588,26 +622,6 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
             e.printStackTrace()
         }
 
-        // 3. Fallback: Hardware gesture swipe ONLY if gesture fallback is explicitly enabled in settings
-        if (isGestureFallbackEnabled() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            try {
-                val displayMetrics = resources.displayMetrics
-                val startX = displayMetrics.widthPixels / 2f
-                val startY = displayMetrics.heightPixels * 0.75f
-                val endY = displayMetrics.heightPixels * 0.25f
-
-                val path = Path().apply {
-                    moveTo(startX, startY)
-                    lineTo(startX, endY)
-                }
-
-                val stroke = GestureDescription.StrokeDescription(path, 0, 180)
-                val gesture = GestureDescription.Builder().addStroke(stroke).build()
-                return dispatchGesture(gesture, null, null)
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
         return false
     }
 
@@ -662,14 +676,12 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
                     val forceStopNode = findForceStopNode(activeRoot)
                     if (forceStopNode != null && !forceStopNode.isEnabled) {
                         hasClickedConfirmForceStop = true
-                        itemResultCallback?.invoke(currentPkg, true, ServiceMode.FORCE_STOP)
-                        scheduleNextApp(120)
+                        onForceStopPhaseDone(currentPkg, true)
                         return
                     }
                 }
                 hasClickedConfirmForceStop = true
-                itemResultCallback?.invoke(currentPkg, false, ServiceMode.FORCE_STOP)
-                scheduleNextApp(100)
+                onForceStopPhaseDone(currentPkg, false)
                 return
             }
             isStepInProgress = false
@@ -687,8 +699,7 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
                         val clicked = performClick(confirmNode)
                         if (clicked) {
                             hasClickedConfirmForceStop = true
-                            itemResultCallback?.invoke(currentPkg, true, ServiceMode.FORCE_STOP)
-                            scheduleNextApp(120)
+                            onForceStopPhaseDone(currentPkg, true)
                             return@postDelayed
                         }
                     }
@@ -1011,7 +1022,13 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
     }
 
     private fun findDialogConfirmNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val nodeById = findNodeByIdSuffixes(root, DIALOG_CONFIRM_ID_SUFFIXES)
+        val isDialogExpected = hasClickedClearData || hasClickedClearCache || hasClickedForceStop
+        val suffixes = if (isDialogExpected) {
+            DIALOG_CONFIRM_ID_SUFFIXES
+        } else {
+            DIALOG_CONFIRM_ID_SUFFIXES.filterNot { it == "button1" || it == "android:id/button1" }
+        }
+        val nodeById = findNodeByIdSuffixes(root, suffixes)
         if (nodeById != null && isValidDialogConfirmNode(nodeById)) {
             return nodeById
         }
@@ -1118,8 +1135,17 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
         watchdogRunnable = Runnable {
             if (isRunning) {
                 val currentPkg = if (currentAppIndex in packageList.indices) packageList[currentAppIndex] else null
+                if (currentMode == ServiceMode.STOP_AND_CLEAN && !hasFinishedStopPhase && currentPkg != null) {
+                    val needClean = currentPkg in optimizeCleanSet &&
+                        AppStorageHelper.getSingleAppCacheBytes(this, currentPkg) > 0L
+                    if (needClean) {
+                        onForceStopPhaseDone(currentPkg, false)
+                        return@Runnable
+                    }
+                }
                 if (currentPkg != null) {
-                    itemResultCallback?.invoke(currentPkg, false, currentMode)
+                    val reportedMode = if (isStopPhaseActive()) ServiceMode.FORCE_STOP else ServiceMode.CLEAR_CACHE
+                    itemResultCallback?.invoke(currentPkg, false, reportedMode)
                 }
                 isStepInProgress = false
                 
@@ -1149,6 +1175,7 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
         hasClickedConfirmClearCache = false
         hasClickedForceStop = false
         hasClickedConfirmForceStop = false
+        hasFinishedStopPhase = false
         scrollCountForStorage = 0
         scrollCountForClearCache = 0
         isStepInProgress = false
@@ -1181,6 +1208,32 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
                     currentAppIndex++
                     continue
                 }
+            }
+
+            // Fast-Path for STOP_AND_CLEAN (Optimize) Mode:
+            if (currentMode == ServiceMode.STOP_AND_CLEAN) {
+                val wantsStop = pkg in optimizeStopSet
+                val wantsClean = pkg in optimizeCleanSet
+                val needStop = wantsStop && !AppStorageHelper.isAppStopped(this, pkg)
+                val needClean = wantsClean && AppStorageHelper.getSingleAppCacheBytes(this, pkg) > 0L
+
+                if (wantsStop && !needStop) {
+                    itemResultCallback?.invoke(pkg, true, ServiceMode.FORCE_STOP)
+                }
+                if (wantsClean && !needClean) {
+                    itemResultCallback?.invoke(pkg, true, ServiceMode.CLEAR_CACHE)
+                }
+
+                if (!needStop && !needClean) {
+                    progressCallback?.invoke(currentAppIndex, packageList.size, pkg)
+                    currentAppIndex++
+                    continue
+                }
+
+                hasFinishedStopPhase = !needStop
+                progressCallback?.invoke(currentAppIndex, packageList.size, pkg)
+                openAppDetailsSettings(this, pkg)
+                return
             }
 
             // Fast-Path for Stopped Apps in FORCE_STOP Mode:
@@ -1226,7 +1279,12 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
         val resId = try { node.viewIdResourceName?.lowercase() ?: "" } catch (e: Exception) { "" }
         if (resId.isNotEmpty()) {
             val idName = resId.substringAfter(":id/")
-            if (idName == suffix || idName.endsWith(suffix)) {
+            val matches = if (suffix.length <= 3) {
+                idName == suffix
+            } else {
+                idName == suffix || idName.endsWith(suffix)
+            }
+            if (matches) {
                 return listOf(node)
             }
         }
@@ -1269,39 +1327,7 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
 
         if (actionClicked) return true
 
-        val isGestureFallback = isGestureFallbackEnabled()
-
-        // Fallback: Hardware gesture click (API 24+) if performAction(ACTION_CLICK) fails on custom OEM views
-        if (isGestureFallback && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            try {
-                val bounds = android.graphics.Rect()
-                node.getBoundsInScreen(bounds)
-                if (bounds.width() > 0 && bounds.height() > 0) {
-                    val centerX = bounds.centerX().toFloat()
-                    val centerY = bounds.centerY().toFloat()
-
-                    val path = Path().apply {
-                        moveTo(centerX, centerY)
-                    }
-                    val stroke = GestureDescription.StrokeDescription(path, 0, 50)
-                    val gesture = GestureDescription.Builder().addStroke(stroke).build()
-                    return dispatchGesture(gesture, null, null)
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
-
         return false
-    }
-
-    private fun isGestureFallbackEnabled(): Boolean {
-        return try {
-            val prefs = getSharedPreferences("apex_prefs", Context.MODE_PRIVATE)
-            prefs.getBoolean("gesture_fallback_enabled", false)
-        } catch (e: Exception) {
-            false
-        }
     }
 
     companion object {
@@ -1315,6 +1341,8 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
             private set
 
         private var packageList = listOf<String>()
+        private var optimizeStopSet = setOf<String>()
+        private var optimizeCleanSet = setOf<String>()
         private var currentAppIndex = 0
         
         var progressCallback: ((index: Int, total: Int, packageName: String) -> Unit)? = null
@@ -1568,13 +1596,55 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
             "android:id/button1"
         )
 
-        fun startCleaning(context: Context, packages: List<String>, mode: ServiceMode = ServiceMode.CLEAR_CACHE) {
-            val filteredPackages = if (mode == ServiceMode.FORCE_STOP) {
-                packages.filter { !AppStorageHelper.isProtectedFromStop(it) }
-            } else {
-                packages
+        private val startHandler = Handler(Looper.getMainLooper())
+        private var startScanRunnable: Runnable? = null
+
+        private fun resetInstanceState() {
+            instance?.apply {
+                mainHandler.removeCallbacksAndMessages(null)
+                stopPeriodicScan()
+                stopWatchdog()
+                hasClickedStorage = false
+                hasClickedClearData = false
+                hasClickedClearCache = false
+                hasClickedConfirmClearCache = false
+                hasClickedForceStop = false
+                hasClickedConfirmForceStop = false
+                hasFinishedStopPhase = false
+                scrollCountForStorage = 0
+                scrollCountForClearCache = 0
+                isStepInProgress = false
+                pageOpenedTime = 0L
+            }
+        }
+
+        fun startCleaning(
+            context: Context,
+            packages: List<String>,
+            mode: ServiceMode = ServiceMode.CLEAR_CACHE,
+            stopPackages: Set<String> = emptySet(),
+            cleanPackages: Set<String> = emptySet()
+        ) {
+            val filteredPackages = when (mode) {
+                ServiceMode.FORCE_STOP -> packages.filter { !AppStorageHelper.isProtectedFromStop(it) }
+                ServiceMode.STOP_AND_CLEAN -> {
+                    val allowedStop = stopPackages.filter { !AppStorageHelper.isProtectedFromStop(it) }.toSet()
+                    optimizeStopSet = allowedStop
+                    optimizeCleanSet = cleanPackages
+                    packages.filter { it in allowedStop || it in cleanPackages }
+                }
+                else -> packages
+            }
+            if (mode != ServiceMode.STOP_AND_CLEAN) {
+                optimizeStopSet = emptySet()
+                optimizeCleanSet = emptySet()
             }
             if (filteredPackages.isEmpty()) return
+
+            startScanRunnable?.let { startHandler.removeCallbacks(it) }
+            startScanRunnable = null
+            resetInstanceState()
+
             packageList = filteredPackages
             currentAppIndex = 0
             currentMode = mode
@@ -1589,37 +1659,30 @@ class CacheCleanerAccessibilityService : AccessibilityService() {
             }
             
             // Wait 1.5s (1500ms) on the first app's settings page before Accessibility starts clicking
-            Handler(Looper.getMainLooper()).postDelayed({
-                if (!isRunning) return@postDelayed
+            val runnable = Runnable {
+                startScanRunnable = null
+                if (!isRunning) return@Runnable
                 instance?.pageOpenedTime = System.currentTimeMillis()
                 instance?.startPeriodicScan()
-            }, 1500L)
+            }
+            startScanRunnable = runnable
+            startHandler.postDelayed(runnable, 1500L)
         }
 
         fun stopCleaning(returnToApp: Boolean = false) {
+            startScanRunnable?.let { startHandler.removeCallbacks(it) }
+            startScanRunnable = null
             isRunning = false
             packageList = emptyList()
+            optimizeStopSet = emptySet()
+            optimizeCleanSet = emptySet()
             currentAppIndex = 0
             val cb = completionCallback
             progressCallback = null
             itemResultCallback = null
             completionCallback = null
             
-            instance?.apply {
-                mainHandler.removeCallbacksAndMessages(null)
-                stopPeriodicScan()
-                stopWatchdog()
-                hasClickedStorage = false
-                hasClickedClearData = false
-                hasClickedClearCache = false
-                hasClickedConfirmClearCache = false
-                hasClickedForceStop = false
-                hasClickedConfirmForceStop = false
-                scrollCountForStorage = 0
-                scrollCountForClearCache = 0
-                isStepInProgress = false
-                pageOpenedTime = 0L
-            }
+            resetInstanceState()
 
             if (returnToApp) {
                 instance?.bringAppToForeground()

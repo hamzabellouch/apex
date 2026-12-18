@@ -1,144 +1,215 @@
 package com.tkno.apex.ui.page
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.NewReleases
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.tkno.apex.ui.component.ConfirmButton
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tkno.apex.R
 import com.tkno.apex.ui.component.DismissButton
+import com.tkno.apex.ui.component.MarkdownBlock
+import com.tkno.apex.ui.component.parseInlineStyles
+import com.tkno.apex.ui.component.parseMarkdown
+import com.tkno.apex.util.FileUtil
+import com.tkno.apex.util.PreferenceUtil
 import com.tkno.apex.util.UpdateUtil
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import java.io.File
+
+private fun extractDateHeader(releaseNote: String): String {
+    val cleanNote = releaseNote.replace(Regex("<[^>]*>"), "").trim()
+    val firstLine = cleanNote.lines().firstOrNull { it.isNotBlank() } ?: ""
+    val header = firstLine.replace(Regex("[>#*|\\-\\s]+"), " ").trim()
+    return if (header.contains("<") || header.contains(">") || header.startsWith("/")) ""
+    else header
+}
 
 @Composable
-fun UpdateDialog(
-    onDismissRequest: () -> Unit,
-    release: UpdateUtil.Release,
-) {
+fun UpdateDialog(onDismissRequest: () -> Unit, release: UpdateUtil.Release) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var currentDownloadStatus by remember {
-        mutableStateOf<UpdateUtil.DownloadStatus>(UpdateUtil.DownloadStatus.NotYet)
+    val activeUpdateState by UpdateUtil.activeUpdateState.collectAsStateWithLifecycle()
+    val releaseKey = remember(release) { UpdateUtil.getReleaseKey(release) }
+
+    LaunchedEffect(release) { UpdateUtil.refreshUpdateState(release) }
+
+    val currentDownloadStatus =
+        if (activeUpdateState.releaseKey == releaseKey) activeUpdateState.status
+        else UpdateUtil.DownloadStatus.NotYet
+
+    val defaultDownloadDir = remember(context) {
+        UpdateUtil.getEffectiveUpdateDirectory(context).absolutePath
     }
 
-    val prefs = remember { context.getSharedPreferences("apex_prefs", android.content.Context.MODE_PRIVATE) }
-    val autoInstall = prefs.getBoolean("auto_install_apk", true)
-    val canInstall = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-        context.packageManager.canRequestPackageInstalls()
-    } else true
-    val isAutoInstallActive = autoInstall && canInstall
+    var customDir by remember(context) {
+        mutableStateOf(
+            PreferenceUtil.getAppUpdateDirectory(context).ifBlank { defaultDownloadDir }
+        )
+    }
+    val saveFile = remember(release, customDir) { UpdateUtil.getApkSaveFile(release, context) }
+
+    val launcher =
+        rememberLauncherForActivityResult(contract = ActivityResultContracts.OpenDocumentTree()) { uri ->
+            uri?.let {
+                val path = FileUtil.getRealPath(context, uri)
+                PreferenceUtil.setAppUpdateDirectory(context, path)
+                PreferenceUtil.setAppUpdateDirectoryUri(context, uri.toString())
+                customDir = path.ifBlank { defaultDownloadDir }
+            }
+        }
+
+    UpdateDialogImpl(
+        onDismissRequest = onDismissRequest,
+        title = release.name ?: release.tagName ?: "Update",
+        releaseUrl =
+            release.htmlUrl
+                ?: "https://github.com/hamzabellouch/apex/releases/tag/${release.tagName ?: release.name}",
+        onConfirmUpdate = {
+            UpdateUtil.startUpdateDownload(
+                context = context,
+                release = release,
+                saveFile = UpdateUtil.getApkSaveFile(release, context),
+            )
+        },
+        releaseNote = release.body ?: "",
+        downloadStatus = currentDownloadStatus,
+        customDir = saveFile.parent ?: customDir,
+        onSelectDirectory = { launcher.launch(null) },
+    )
+}
+
+@Composable
+fun UpdateDialogImpl(
+    onDismissRequest: () -> Unit,
+    title: String,
+    onConfirmUpdate: () -> Unit,
+    releaseNote: String,
+    downloadStatus: UpdateUtil.DownloadStatus,
+    releaseUrl: String = "",
+    customDir: String = "",
+    onSelectDirectory: () -> Unit = {},
+) {
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
 
     AlertDialog(
         onDismissRequest = {},
-        title = { Text(release.name ?: "New Update Available") },
-        icon = { Icon(Icons.Outlined.NewReleases, contentDescription = null) },
+        title = { Text(title) },
+        icon = { Icon(Icons.Outlined.NewReleases, null) },
         confirmButton = {
-            when (val status = currentDownloadStatus) {
+            when (downloadStatus) {
                 is UpdateUtil.DownloadStatus.Progress -> {
-                    // إخفاء زر التأكيد أثناء التحميل
+                    // Do not show confirm button during progress
                 }
                 is UpdateUtil.DownloadStatus.Finished -> {
-                    ConfirmButton(
-                        text = if (isAutoInstallActive) "Install" else "Open in Files",
+                    Button(
                         onClick = {
-                            if (isAutoInstallActive) {
-                                UpdateUtil.installLatestApk(context)
-                            } else {
-                                UpdateUtil.openApkLocation(context, release)
-                            }
-                            onDismissRequest()
-                        }
-                    )
-                }
-                else -> {
-                    ConfirmButton(
-                        text = "Update Now",
-                        onClick = {
-                            scope.launch(Dispatchers.IO) {
-                                runCatching {
-                                    UpdateUtil.downloadApk(context, release).collect { st ->
-                                        currentDownloadStatus = st
-                                        if (st is UpdateUtil.DownloadStatus.Finished) {
-                                            withContext(Dispatchers.Main) {
-                                                if (isAutoInstallActive) {
-                                                    UpdateUtil.installLatestApk(context)
-                                                } else {
-                                                    UpdateUtil.openApkLocation(context, release)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }.onFailure {
-                                    it.printStackTrace()
-                                    currentDownloadStatus = UpdateUtil.DownloadStatus.NotYet
-                                    withContext(Dispatchers.Main) {
-                                        android.widget.Toast.makeText(
+                            val apkFile = downloadStatus.file
+                            runCatching { UpdateUtil.installApkFile(context, apkFile) }
+                                .onFailure {
+                                    FileUtil.openFile(context, apkFile.absolutePath) {
+                                        Toast.makeText(
                                             context,
-                                            context.getString(com.tkno.apex.R.string.app_update_failed),
-                                            android.widget.Toast.LENGTH_SHORT
+                                            context.getString(R.string.file_unavailable),
+                                            Toast.LENGTH_SHORT,
                                         ).show()
                                     }
                                 }
-                            }
+                            onDismissRequest()
                         }
-                    )
+                    ) {
+                        Text(text = stringResource(R.string.install))
+                    }
+                }
+                else -> {
+                    Button(onClick = onConfirmUpdate) {
+                        Text(text = stringResource(R.string.update))
+                    }
                 }
             }
         },
         dismissButton = {
             DismissButton(
-                text = if (currentDownloadStatus is UpdateUtil.DownloadStatus.Progress) "Hide" else "Cancel",
-                onClick = onDismissRequest
+                text =
+                    when (downloadStatus) {
+                        is UpdateUtil.DownloadStatus.Progress ->
+                            stringResource(R.string.run_in_background)
+                        else -> stringResource(id = R.string.dismiss)
+                    },
+                onClick = onDismissRequest,
             )
         },
         text = {
             Column {
-                when (val status = currentDownloadStatus) {
+                val dateHeader = remember(releaseNote) { extractDateHeader(releaseNote) }
+                if (dateHeader.isNotEmpty() && downloadStatus is UpdateUtil.DownloadStatus.NotYet) {
+                    Text(
+                        text = dateHeader,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(bottom = 16.dp),
+                    )
+                }
+
+                when (downloadStatus) {
                     is UpdateUtil.DownloadStatus.Progress -> {
                         Column {
                             LinearProgressIndicator(
-                                progress = { status.percent / 100f },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 12.dp),
+                                progress = { downloadStatus.percent / 100f },
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
                                 strokeCap = StrokeCap.Round,
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = "Downloading update...",
+                                    text = stringResource(R.string.downloading),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
                                 )
                                 Text(
-                                    text = "${status.percent}%",
+                                    text = "${downloadStatus.percent} %",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,
@@ -148,52 +219,249 @@ fun UpdateDialog(
                     }
                     is UpdateUtil.DownloadStatus.Finished -> {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 16.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Text(
-                                text = "Downloaded Successfully!",
-                                style = MaterialTheme.typography.titleMedium,
+                                text = stringResource(R.string.downloaded_successfully),
+                                style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(bottom = 8.dp),
+                                modifier = Modifier.padding(bottom = 12.dp),
                             )
-                            val customUri = prefs.getString("app_update_directory_uri", null)
-                            val savedLocationText = if (!customUri.isNullOrBlank()) {
-                                val dirName = runCatching {
-                                    androidx.documentfile.provider.DocumentFile.fromTreeUri(context, android.net.Uri.parse(customUri))?.name
-                                }.getOrNull()
-                                "Saved in: ${dirName ?: "Custom Folder"}"
-                            } else {
-                                "Saved to Downloads."
-                            }
                             Text(
-                                text = if (isAutoInstallActive) "Launching installer..." else savedLocationText,
+                                text = "The update file is ready for manual installation.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 8.dp),
                             )
+                            Text(
+                                text = "Saved in: ${downloadStatus.file.parent ?: customDir}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier =
+                                    Modifier.clip(CircleShape)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClick = {
+                                                val targetDir =
+                                                    downloadStatus.file.parentFile
+                                                        ?: customDir
+                                                            .takeIf { it.isNotBlank() }
+                                                            ?.let(::File)
+                                                        ?: UpdateUtil.getEffectiveUpdateDirectory(context)
+                                                if (!FileUtil.openDirectory(context, targetDir)) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(R.string.file_unavailable),
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                            },
+                                        ),
+                            ) {
+                                Row(
+                                    modifier = Modifier.height(36.dp).padding(horizontal = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.FolderOpen,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Text(
+                                        text = "Open Folder",
+                                        style =
+                                            MaterialTheme.typography.labelLarge.copy(
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
+                            }
                         }
                     }
                     else -> {
-                        val notes = release.body ?: ""
-                        if (notes.isNotBlank()) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
+                        val contentText =
+                            remember(releaseNote, dateHeader) {
+                                if (dateHeader.isNotEmpty()) {
+                                    val lines = releaseNote.lines()
+                                    val firstNonBlankIndex = lines.indexOfFirst { it.isNotBlank() }
+                                    if (firstNonBlankIndex != -1) {
+                                        lines.drop(firstNonBlankIndex + 1).joinToString("\n")
+                                    } else {
+                                        releaseNote
+                                    }
+                                } else {
+                                    releaseNote
+                                }
+                            }
+
+                        val parsedBlocks = remember(contentText) { parseMarkdown(contentText) }
+                        val bulletBlocks = remember(parsedBlocks) {
+                            parsedBlocks.filterIsInstance<MarkdownBlock.BulletPoint>()
+                        }
+                        val hasMoreThanTwo = remember(parsedBlocks, bulletBlocks) {
+                            bulletBlocks.size > 2 || (bulletBlocks.isEmpty() && parsedBlocks.size > 2)
+                        }
+                        var isExpanded by remember { mutableStateOf(false) }
+
+                        val displayBlocks = remember(parsedBlocks, bulletBlocks, isExpanded, hasMoreThanTwo) {
+                            if (isExpanded || !hasMoreThanTwo) {
+                                if (bulletBlocks.isNotEmpty()) bulletBlocks else parsedBlocks
+                            } else {
+                                if (bulletBlocks.isNotEmpty()) bulletBlocks.take(2) else parsedBlocks.take(2)
+                            }
+                        }
+
+                        Column(
+                            modifier =
+                                Modifier.weight(1f, fill = false)
                                     .verticalScroll(rememberScrollState())
+                                    .animateContentSize()
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    text = notes,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
+                                displayBlocks.forEach { block ->
+                                    when (block) {
+                                        is MarkdownBlock.BulletPoint -> {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+                                                verticalAlignment = Alignment.Top,
+                                            ) {
+                                                Text(
+                                                    text = "•",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(end = 8.dp),
+                                                )
+                                                Text(
+                                                    text = parseInlineStyles(block.text),
+                                                    style =
+                                                        MaterialTheme.typography.bodyMedium.copy(
+                                                            lineHeight = 20.sp
+                                                        ),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                        }
+                                        else -> {
+                                            Text(
+                                                text =
+                                                    parseInlineStyles(
+                                                        (block as? MarkdownBlock.Paragraph)?.text ?: ""
+                                                    ),
+                                                style =
+                                                    MaterialTheme.typography.bodyMedium.copy(
+                                                        lineHeight = 20.sp
+                                                    ),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (hasMoreThanTwo) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        modifier = Modifier.clip(CircleShape),
+                                    ) {
+                                        Row(
+                                            modifier =
+                                                Modifier.height(36.dp)
+                                                    .clickable(
+                                                        role = Role.Button,
+                                                        onClick = { isExpanded = !isExpanded },
+                                                    )
+                                                    .padding(horizontal = 14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = if (isExpanded) "Less" else "More",
+                                                style =
+                                                    MaterialTheme.typography.labelLarge.copy(
+                                                        fontWeight = FontWeight.SemiBold
+                                                    ),
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            )
+
+                                            Icon(
+                                                imageVector =
+                                                    if (isExpanded) Icons.Rounded.KeyboardArrowUp
+                                                    else Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = if (isExpanded) "Show Less" else "Show More",
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    modifier = Modifier.clip(CircleShape),
+                                ) {
+                                    Row(
+                                        modifier =
+                                            Modifier.height(36.dp)
+                                                .clickable(
+                                                    role = Role.Button,
+                                                    onClick = {
+                                                        val targetUrl =
+                                                            releaseUrl.ifBlank {
+                                                                "https://github.com/hamzabellouch/apex/releases"
+                                                            }
+                                                        runCatching { uriHandler.openUri(targetUrl) }
+                                                    },
+                                                )
+                                                .padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.release_notes),
+                                            style =
+                                                MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        )
+
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                            contentDescription = "Open in GitHub",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
+        },
     )
 }

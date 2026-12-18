@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Process
 import android.os.storage.StorageManager
 import android.util.LruCache
@@ -207,16 +208,25 @@ object AppStorageHelper {
             emptyList()
         }
 
-        if (!forceRefresh && cachedAppsList != null && packages.size == cachedPackageCount) {
-            return@withContext cachedAppsList!!
+        val cached = cachedAppsList
+        if (!forceRefresh && cached != null && packages.size == cachedPackageCount) {
+            return@withContext cached
         }
 
-        val storageStatsManager = try {
-            context.getSystemService(Context.STORAGE_STATS_SERVICE) as StorageStatsManager
-        } catch (e: Exception) {
+        val storageStatsManager = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                context.getSystemService(Context.STORAGE_STATS_SERVICE) as? StorageStatsManager
+            } catch (e: Exception) {
+                null
+            }
+        } else {
             null
         }
-        val storageUuid = StorageManager.UUID_DEFAULT
+        val storageUuid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            StorageManager.UUID_DEFAULT
+        } else {
+            null
+        }
         val myUserHandle = Process.myUserHandle()
         val selfPackageName = context.packageName
 
@@ -251,7 +261,7 @@ object AppStorageHelper {
                     val isCleanable = !isSystemApp || isAllowedCleanableSystemApp(pkg.packageName)
                     val installTime = pkg.firstInstallTime.takeIf { it > 0 } ?: pkg.lastUpdateTime
 
-                    val (cacheBytes, appSizeBytes) = if (storageStatsManager != null) {
+                    val (cacheBytes, appSizeBytes) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && storageStatsManager != null && storageUuid != null) {
                         try {
                             val stats = storageStatsManager.queryStatsForPackage(storageUuid, pkg.packageName, myUserHandle)
                             val appSize = stats.appBytes + stats.dataBytes
@@ -366,8 +376,10 @@ object AppStorageHelper {
     }
 
     fun getSingleAppCacheBytes(context: Context, packageName: String): Long {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return -1L
         return try {
-            val storageStatsManager = context.getSystemService(Context.STORAGE_STATS_SERVICE) as StorageStatsManager
+            val storageStatsManager = context.getSystemService(Context.STORAGE_STATS_SERVICE) as? StorageStatsManager
+                ?: return -1L
             val stats = storageStatsManager.queryStatsForPackage(StorageManager.UUID_DEFAULT, packageName, Process.myUserHandle())
             stats.cacheBytes
         } catch (e: Exception) {
@@ -384,27 +396,40 @@ object AppStorageHelper {
         }
     }
 
+    private fun getStatFsTotalBytes(): Long {
+        return try {
+            val path = android.os.Environment.getDataDirectory()
+            val stat = android.os.StatFs(path.path)
+            stat.blockCountLong * stat.blockSizeLong
+        } catch (ex: Exception) {
+            0L
+        }
+    }
+
+    private fun getStatFsUsedBytes(): Long {
+        return try {
+            val path = android.os.Environment.getDataDirectory()
+            val stat = android.os.StatFs(path.path)
+            val total = stat.blockCountLong * stat.blockSizeLong
+            val free = stat.availableBlocksLong * stat.blockSizeLong
+            (total - free).coerceAtLeast(0L)
+        } catch (ex: Exception) {
+            0L
+        }
+    }
+
     fun getTotalStorageBytes(context: Context): Long {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return getStatFsTotalBytes()
         return try {
             val storageStatsManager = context.getSystemService(Context.STORAGE_STATS_SERVICE) as? StorageStatsManager
-            storageStatsManager?.getTotalBytes(StorageManager.UUID_DEFAULT)
-                ?: run {
-                    val path = android.os.Environment.getDataDirectory()
-                    val stat = android.os.StatFs(path.path)
-                    stat.blockCountLong * stat.blockSizeLong
-                }
+            storageStatsManager?.getTotalBytes(StorageManager.UUID_DEFAULT) ?: getStatFsTotalBytes()
         } catch (e: Exception) {
-            try {
-                val path = android.os.Environment.getDataDirectory()
-                val stat = android.os.StatFs(path.path)
-                stat.blockCountLong * stat.blockSizeLong
-            } catch (ex: Exception) {
-                0L
-            }
+            getStatFsTotalBytes()
         }
     }
 
     fun getUsedStorageBytes(context: Context): Long {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return getStatFsUsedBytes()
         return try {
             val storageStatsManager = context.getSystemService(Context.STORAGE_STATS_SERVICE) as? StorageStatsManager
             if (storageStatsManager != null) {
@@ -412,22 +437,10 @@ object AppStorageHelper {
                 val free = storageStatsManager.getFreeBytes(StorageManager.UUID_DEFAULT)
                 (total - free).coerceAtLeast(0L)
             } else {
-                val path = android.os.Environment.getDataDirectory()
-                val stat = android.os.StatFs(path.path)
-                val total = stat.blockCountLong * stat.blockSizeLong
-                val free = stat.availableBlocksLong * stat.blockSizeLong
-                (total - free).coerceAtLeast(0L)
+                getStatFsUsedBytes()
             }
         } catch (e: Exception) {
-            try {
-                val path = android.os.Environment.getDataDirectory()
-                val stat = android.os.StatFs(path.path)
-                val total = stat.blockCountLong * stat.blockSizeLong
-                val free = stat.availableBlocksLong * stat.blockSizeLong
-                (total - free).coerceAtLeast(0L)
-            } catch (ex: Exception) {
-                0L
-            }
+            getStatFsUsedBytes()
         }
     }
 

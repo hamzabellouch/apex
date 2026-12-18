@@ -33,10 +33,12 @@ import com.tkno.apex.ui.component.BackButton
 import com.tkno.apex.ui.component.ConfirmButton
 import com.tkno.apex.ui.component.DismissButton
 import com.tkno.apex.util.HistoryManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.tkno.apex.util.HistoryTimePeriod
 
 enum class HistoryMode {
-    CLEAN, STOP
+    CLEAN, STOP, OPTIMIZE
 }
 
 @Composable
@@ -52,15 +54,21 @@ fun HistoryScreen(
     val stopOrange = Color(0xFFFF6D00)
     val dividerColor = MaterialTheme.colorScheme.outlineVariant
 
-    var cleanHistory by remember { mutableStateOf(HistoryManager.getCleanHistory(context)) }
-    var stopHistory by remember { mutableStateOf(HistoryManager.getStopHistory(context)) }
+    var cleanHistory by remember { mutableStateOf(emptyList<com.tkno.apex.util.CleanHistoryEntry>()) }
+    var stopHistory by remember { mutableStateOf(emptyList<com.tkno.apex.util.StopHistoryEntry>()) }
 
     var selectedPeriod by remember { mutableStateOf<HistoryTimePeriod?>(null) }
     var showClearConfirmation by remember { mutableStateOf(false) }
+    var optimizeSubMode by remember { mutableStateOf(HistoryMode.STOP) }
+    val effectiveMode = if (mode == HistoryMode.OPTIMIZE) optimizeSubMode else mode
+    val optimizePurple = OptimizePurple
 
-    fun refreshHistory() {
-        cleanHistory = HistoryManager.getCleanHistory(context)
-        stopHistory = HistoryManager.getStopHistory(context)
+    suspend fun refreshHistory() {
+        val (clean, stop) = withContext(Dispatchers.IO) {
+            HistoryManager.getCleanHistory(context) to HistoryManager.getStopHistory(context)
+        }
+        cleanHistory = clean
+        stopHistory = stop
     }
 
     // App icon cache helper
@@ -123,14 +131,50 @@ fun HistoryScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            if (mode == HistoryMode.OPTIMIZE) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(cardBg)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val tabs = listOf(
+                        HistoryMode.STOP to stringResource(R.string.stop_title),
+                        HistoryMode.CLEAN to stringResource(R.string.clean_title)
+                    )
+                    tabs.forEach { (tabMode, tabLabel) ->
+                        val selected = optimizeSubMode == tabMode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (selected) optimizePurple.copy(alpha = 0.22f) else Color.Transparent)
+                                .clickable { optimizeSubMode = tabMode }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = tabLabel,
+                                color = if (selected) optimizePurple else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.height(16.dp))
+            }
 
             // Metric Header (Clean or Stop)
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                if (mode == HistoryMode.STOP) {
+                if (effectiveMode == HistoryMode.STOP) {
                     val stopUnit = stringResource(R.string.history_stop_unit)
                     val formattedStopCount = HistoryManager.formatCount(todayStopEntries.size.toLong())
                     Row(
@@ -253,7 +297,11 @@ fun HistoryScreen(
                 .fillMaxWidth()
                 .padding(16.dp)
         ) {
-            val clearAllColor = if (mode == HistoryMode.STOP) stopOrange else accentBlue
+            val clearAllColor = when (mode) {
+                HistoryMode.OPTIMIZE -> optimizePurple
+                HistoryMode.STOP -> stopOrange
+                HistoryMode.CLEAN -> accentBlue
+            }
             Button(
                 onClick = { showClearConfirmation = true },
                 modifier = Modifier
@@ -315,7 +363,7 @@ fun HistoryScreen(
                         )
                     }
 
-                    if (mode == HistoryMode.CLEAN) {
+                    if (effectiveMode == HistoryMode.CLEAN) {
                         val periodCleanEntries = remember(cleanHistory, period) {
                             HistoryManager.filterCleanHistoryByPeriod(cleanHistory, period)
                         }
@@ -536,7 +584,7 @@ fun HistoryScreen(
                 },
                 text = {
                     Text(
-                        text = if (mode == HistoryMode.CLEAN) stringResource(R.string.history_dialog_clear_clean_msg) else stringResource(R.string.history_dialog_clear_stop_msg),
+                        text = if (effectiveMode == HistoryMode.CLEAN) stringResource(R.string.history_dialog_clear_clean_msg) else stringResource(R.string.history_dialog_clear_stop_msg),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 14.sp
                     )
@@ -549,12 +597,13 @@ fun HistoryScreen(
                             contentColor = MaterialTheme.colorScheme.onError
                         ),
                         onClick = {
-                            if (mode == HistoryMode.CLEAN) {
+                            if (effectiveMode == HistoryMode.CLEAN) {
                                 HistoryManager.clearCleanHistory(context)
+                                cleanHistory = emptyList()
                             } else {
                                 HistoryManager.clearStopHistory(context)
+                                stopHistory = emptyList()
                             }
-                            refreshHistory()
                             showClearConfirmation = false
                         }
                     )
